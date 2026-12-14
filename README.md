@@ -4,22 +4,22 @@
 
 ## Highlights
 
-- **Sequator-quality pipeline** — per-frame polynomial background extraction, percentile histogram stretch, post-stack gradient removal, background neutralization.
-- **5 stacking algorithms** — Real (kappa-sigma), Lighten, Median, Trails, Align only.
-- **Rotation-tolerant star alignment** — Lowe's ratio matching + RANSAC affine with ECC fallback.
-- **Pro streaming mode** — unlimited frames, constant memory, RAW/DNG support.
-- **Dark & flat frame calibration** — applied before alignment in all paths.
-- **16-bit RAW/DNG** — native 16-bit decode, not truncated to 8-bit.
-- **Auto sky detection** — per-pixel sky mask, ground freeze, vignette correction, light pollution reduction, hot pixel removal, star color enhancement.
-- **Professional output** — JPG + 16-bit TIFF with ICC profiles (sRGB / Adobe RGB / Display P3), 300 DPI, HDR compositing, white balance (2700–10000 K).
-- **Presets** — General, Astro, Deep-sky, Sequator, Manual, and custom.
-- **Background processing** — WorkManager with progress notifications.
+- **Sequator-quality pipeline** — per-frame polynomial background extraction, percentile histogram stretch, post-stack gradient removal, and background neutralization.
+- **5 stacking algorithms** — Real (kappa-sigma), Lighten, Median, Trails, and Align only.
+- **Rotation-tolerant star alignment** — round-star anchor filtering (`elongation <= 2.0`), Lowe's ratio matching, and RANSAC affine with ECC fallback and frame quality/shake safeguards.
+- **Pro streaming mode** — handles larger frame counts with controlled memory usage and RAW/DNG support.
+- **Dark & flat frame calibration** — applied before alignment across processing paths.
+- **16-bit RAW/DNG** — native 16-bit decode via LibRaw JNI.
+- **Auto sky detection** — per-pixel sky mask, ground freeze, vignette correction, light pollution reduction, hot pixel removal, and star color enhancement.
+- **Professional output** — JPG + 16-bit TIFF with ICC profiles (sRGB / Adobe RGB / Display P3), 300 DPI, HDR compositing, and white balance adjustment (2700–10000 K).
+- **Presets** — General, Astro, Deep-sky, Sequator, Manual, and custom presets with full parameter and HDR persistence.
+- **Background processing** — WorkManager with progress notifications and history tracking.
 
 ## Quick Start
 
 1. Pick **2+ photos** of the same scene from your gallery.
-2. Choose a preset in **Settings** (or leave defaults).
-3. Tap **Stack & Save** → result saved to `Pictures/StackScan`.
+2. Choose a preset or tune parameters in **Settings** (or leave defaults).
+3. Tap **Stack & Save** → result is saved to `Pictures/StackScan`.
 
 ## Build
 
@@ -29,11 +29,10 @@
 # Output: app/build/outputs/apk/debug/app-debug.apk
 ```
 
-Signing credentials are read from environment variables (`STACKSCAN_STORE_PASSWORD`, `STACKSCAN_KEY_ALIAS`, `STACKSCAN_KEY_PASSWORD`). Keystore at `../stackscan-release.keystore` (git-ignored).
 
 ## Architecture
 
-```
+```text
 app/src/main/
 ├── assets/licenses/          # Third-party license texts
 ├── java/com/stackscan/
@@ -66,22 +65,20 @@ scripts/
 
 ## Changelog
 
-**v9.1** — Sequator-quality pipeline: per-frame background extraction, 5σ star detection, percentile histogram stretch, post-stack gradient removal, background neutralization. Presets rebalanced.
-
-**v9.0** — Native 16-bit RAW, dark/flat calibration before warp, rotation-tolerant star alignment, ICC profiles, stream-save align-only, Apache 2.0 license.
+Full release history and detailed changes are available in [CHANGELOG.md](https://github.com/soe1hom-arch/StackScan/blob/main/CHANGELOG.md).
 
 ## Limitations
 
-- Needs 2+ photos of the same scene — stacking cannot invent missing detail.
+- Needs 2+ photos of the same scene — stacking cannot invent missing detail or recover severe motion blur inside a single shaky frame.
 - Built-in camera night mode often stacks internally before saving (shifted/ghosted stars). Use RAW or disable night mode for best results.
-- 48MP+ RAW is slow — use Fast/HD quality.
-- Full/Original quality adapts to device memory (auto-downscale on low-RAM devices).
-- Up to 16 frames in batch; 17+ uses streaming mode.
+- High-resolution RAW files (48MP+) are slower to process — prefer Fast or HD quality on mobile devices.
+- Full/Original quality adapts to available device memory (auto-downscale on lower-RAM devices).
+- Up to 16 frames in batch mode; larger sets use streaming mode.
 
 ## License
 
-StackScan is licensed under [Apache 2.0](LICENSE). Third-party licenses are in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) and bundled in the APK.
+StackScan is licensed under [Apache 2.0](https://github.com/soe1hom-arch/StackScan/blob/main/LICENSE). Third-party licenses are listed in [THIRD_PARTY_LICENSES.md](https://github.com/soe1hom-arch/StackScan/blob/main/THIRD_PARTY_LICENSES.md) and bundled in the APK.
 
 ## Privacy
 
-100% offline. No internet permission, no data collection, no telemetry, no ads. Full details in [PRIVACY.md](PRIVACY.md).
+100% offline. No internet permission, no data collection, no telemetry, and no ads. Full details are available in [PRIVACY.md](https://github.com/soe1hom-arch/StackScan/blob/main/PRIVACY.md).
