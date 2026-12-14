@@ -2,6 +2,11 @@
 
 ### Update (16/12/2026) 
 
+### `StackWorker.kt`
+* **Progress Notification Cleanup:** Added a `finally` block calling `cancelProgressNotification()` so ongoing progress notifications (`NOTIFICATION_PROGRESS_ID`) are always dismissed when a job completes, fails, or is cancelled, and reset `foregroundActive = false`.
+* **Coroutine Progress Updates:** Replaced `setProgressAsync(data)` with `setProgress(data)` launched in the worker's coroutine scope to align progress reporting with coroutine cancellation.
+* **Cancellation Guard (`isStopped`):** Checked `!isStopped` before dispatching progress updates and refreshing the ongoing progress notification so work stops updating immediately after cancellation.
+
 ## UI & State Architecture Refinement` 
 `Theme.kt`, `MainActivity.kt`, `StackScreen.kt`, `SettingsScreen.kt`, and `StackViewModel.kt`
 
