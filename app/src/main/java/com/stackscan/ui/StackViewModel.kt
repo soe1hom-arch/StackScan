@@ -45,9 +45,9 @@ enum class StackMode(val label: String, val description: String) {
 
 enum class StackPreset(val label: String, val description: String) {
     GENERAL("Umum / Makro", "Objek statis sehari-hari: serangga, teks, pemandangan."),
-    ASTRO("Astro (Bintang)", "Langit malam: align bintang, kappa-sigma noise reject, auto brightness — ala Sequator Ensemble."),
-    DEEP_SKY("Gelap (Deep-sky)", "Langit gelap: angkat objek samar, noise rejection agresif, LPR kuat."),
-    SEQUATOR("Sequator", "Lighten (Ensemble) + auto brightness — hasil mentah ala Sequator PC, tanpa koreksi tambahan."),
+    ASTRO("Astro (Bintang)", "Langit malam: align bintang bulat, kappa-sigma noise reject, auto brightness."),
+    DEEP_SKY("Gelap (Deep-sky)", "Langit gelap: angkat objek samar, noise rejection lebih longgar untuk bintang redup, LPR kuat."),
+    SEQUATOR("Sequator", "Lighten (Ensemble) + auto brightness + hot pixel clean — lebih aman dari bintik sensor."),
     MANUAL("Manual", "Semua setelan dibuka untuk diracik sendiri."),
     CUSTOM("Kustom", "Preset simpanan buatan sendiri dari setelan favorit Anda."),
 }
@@ -141,6 +141,7 @@ data class CustomPreset(
     val darkScene: Boolean,
     val autoBrightness: Boolean,
     val mergePixels: Boolean,
+    val hdr: Boolean = false,
     val wbTemperatureK: Int = 6500,
     val colorSpace: OutputColorSpace = OutputColorSpace.SRGB,
 ) {
@@ -167,6 +168,7 @@ data class CustomPreset(
         darkScene = darkScene,
         autoBrightness = autoBrightness,
         mergePixels = mergePixels,
+        hdr = hdr,
         wbTemperatureK = wbTemperatureK,
         colorSpace = colorSpace,
     )
@@ -198,12 +200,11 @@ class StackViewModel(application: Application) : AndroidViewModel(application) {
     init {
         val p = prefs()
         _ui.update { state ->
-            val preset = prefs().getString(KEY_PRESET, null)?.let { name ->
+            val preset = p.getString(KEY_PRESET, null)?.let { name ->
                 StackPreset.entries.firstOrNull { it.name == name }
             } ?: if (p.getBoolean(KEY_AUTO_MODE_LEGACY, true)) {
                 StackPreset.GENERAL
             } else {
-                // Migrasi dari versi lama: user yang memakai Mode Manual diarahkan ke Preset Manual.
                 StackPreset.MANUAL
             }
             var s = state.copy(
@@ -241,8 +242,6 @@ class StackViewModel(application: Application) : AndroidViewModel(application) {
             s = if (preset == StackPreset.MANUAL) restoreManual(s) else applyPreset(s, preset)
             s
         }
-        // Sambungkan kembali ke pekerjaan stacking yang mungkin masih berjalan
-        // dari proses aplikasi sebelumnya (aplikasi dibuka lagi setelah ditutup).
         observeWork(getApplication())
     }
 
@@ -284,6 +283,7 @@ class StackViewModel(application: Application) : AndroidViewModel(application) {
                     .put("darkScene", c.darkScene)
                     .put("autoBrightness", c.autoBrightness)
                     .put("mergePixels", c.mergePixels)
+                    .put("hdr", c.hdr)
                     .put("wbTemperatureK", c.wbTemperatureK)
                     .put("colorSpace", c.colorSpace.name)
             )
@@ -323,6 +323,7 @@ class StackViewModel(application: Application) : AndroidViewModel(application) {
                     darkScene = o.optBoolean("darkScene", false),
                     autoBrightness = o.optBoolean("autoBrightness", false),
                     mergePixels = o.optBoolean("mergePixels", false),
+                    hdr = o.optBoolean("hdr", false),
                     wbTemperatureK = o.optInt("wbTemperatureK", 6500),
                     colorSpace = enumByName(o.optString("colorSpace"), OutputColorSpace.entries, OutputColorSpace.SRGB),
                 )
@@ -385,7 +386,6 @@ class StackViewModel(application: Application) : AndroidViewModel(application) {
         e.putString(KEY_HISTORY, historyToJson(next.history))
         e.putString(KEY_CUSTOM_PRESET_ID, next.customPresetId)
         if (next.preset == StackPreset.MANUAL) {
-            // Setelan stacking manual disimpan hanya saat Preset Manual aktif
             e.putBoolean(KEY_DARK, next.darkScene)
             e.putString(KEY_MODE, next.mode.name)
             e.putString(KEY_ALGORITHM, next.algorithm.name)
@@ -488,7 +488,7 @@ class StackViewModel(application: Application) : AndroidViewModel(application) {
             lightPollutionReduction = true,
             lprStrength = 0.4f,
             skyBrightness = 0f,
-            kappa = 2.0f,
+            kappa = 2.2f,
             kappaPasses = 3,
             exposureNormalize = true,
             removeHotPixels = true,
@@ -516,8 +516,8 @@ class StackViewModel(application: Application) : AndroidViewModel(application) {
             lightPollutionReduction = true,
             lprStrength = 0.6f,
             skyBrightness = 0.15f,
-            kappa = 2.5f,
-            kappaPasses = 4,
+            kappa = 2.6f,
+            kappaPasses = 3,
             exposureNormalize = true,
             removeHotPixels = true,
             enhanceStarColor = false,
@@ -544,10 +544,10 @@ class StackViewModel(application: Application) : AndroidViewModel(application) {
             lightPollutionReduction = false,
             lprStrength = 0.3f,
             skyBrightness = 0f,
-            kappa = 2.0f,
+            kappa = 2.2f,
             kappaPasses = 3,
-            exposureNormalize = false,
-            removeHotPixels = false,
+            exposureNormalize = true,
+            removeHotPixels = true,
             enhanceStarColor = false,
             starColorStrength = 0.5f,
             freezeGround = false,
@@ -663,8 +663,6 @@ class StackViewModel(application: Application) : AndroidViewModel(application) {
     fun onModeChange(mode: StackMode) = updateState { it.copy(mode = mode) }
 
     fun onQualityChange(quality: StackQuality) = updateState {
-        // Full/Asli sudah memakai hampir seluruh memori untuk pemrosesan;
-        // upscale 2x otomatis dimatikan agar tidak OOM (hasil 2x tanpa detail nyata).
         if (quality == StackQuality.FULL) {
             it.copy(quality = quality, upscale = false)
         } else {
@@ -741,7 +739,6 @@ class StackViewModel(application: Application) : AndroidViewModel(application) {
 
     fun onSkyBrightnessChange(level: Float) = updateState { it.copy(skyBrightness = level) }
 
-
     fun openSettings() = _ui.update { it.copy(settingsOpen = true) }
 
     fun closeSettings() = _ui.update { it.copy(settingsOpen = false) }
@@ -749,12 +746,8 @@ class StackViewModel(application: Application) : AndroidViewModel(application) {
     fun onPresetChange(preset: StackPreset) {
         updateState { state ->
             when (preset) {
-                StackPreset.MANUAL -> {
-                    // Kembalikan setelan manual terakhir user tanpa memulai dari nol.
-                    restoreManual(state).copy(preset = StackPreset.MANUAL)
-                }
+                StackPreset.MANUAL -> restoreManual(state).copy(preset = StackPreset.MANUAL)
                 StackPreset.CUSTOM -> {
-                    // Terapkan preset kustom yang terakhir dipakai (atau yang pertama).
                     val custom = state.customPresets.firstOrNull { it.id == state.customPresetId }
                         ?: state.customPresets.firstOrNull()
                     if (custom == null) {
@@ -795,6 +788,7 @@ class StackViewModel(application: Application) : AndroidViewModel(application) {
             darkScene = state.darkScene,
             autoBrightness = state.autoBrightness,
             mergePixels = state.mergePixels,
+            hdr = state.hdr,
             wbTemperatureK = state.wbTemperatureK,
             colorSpace = state.colorSpace,
         )
@@ -804,7 +798,6 @@ class StackViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteCustomPreset(id: String) = updateState { state ->
         val remaining = state.customPresets.filterNot { it.id == id }
         if (state.preset == StackPreset.CUSTOM && state.customPresetId == id) {
-            // Preset aktif dihapus -> kembali ke preset Umum.
             val base = state.copy(customPresets = remaining, customPresetId = null, preset = StackPreset.GENERAL)
             applyPreset(base, StackPreset.GENERAL)
         } else {
