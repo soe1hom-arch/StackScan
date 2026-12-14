@@ -40,7 +40,6 @@ import org.opencv.imgproc.Moments
 import org.opencv.video.Video
 import kotlin.math.abs
 import kotlin.math.atan2
-import kotlin.math.ln
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
@@ -70,10 +69,9 @@ object ImageStacker {
     // saat di-stack (lighten/kappa-sigma mengawetkan jejak sub-piksel tsb).
     private const val STAR_REFINE_RESIDUAL_PX = 0.6
     private const val MAX_STAR_ALIGN_RESIDUAL_PX = 1.0
-    // Deteksi trail bintang: frame dengan elongasi jauh di atas median set dibuang
-    // sebelum align, dan anchor alignment hanya memakai bintang bulat (centroid
-    // stabil). Bila hampir semua frame memanjang, tidak ada yang dibuang — hanya
-    // peringatan — agar stacking tidak kosong.
+    // Deteksi trail / goyangan bintang: hanya bintang bulat yang dipakai sebagai
+    // anchor agar centroid tidak bias ke arah goyangan/trail. Bila bintang bulat
+    // kurang dari ambang minimum, anchor campuran tidak dipakai agar warp tidak meleset.
     private const val ROUND_STAR_ELONG_MAX = 2.0
     private const val TRAIL_SKIP_ELONG_MIN = 3.0
     private const val TRAIL_SKIP_OUTLIER_FACTOR = 1.6
@@ -98,6 +96,7 @@ object ImageStacker {
         )
         iccCache = profiles.mapValues { (_, path) -> iccAsset(context, path) }
     }
+
     data class StackResult(
         val bitmap: Bitmap,
         val usedFrames: Int,
@@ -152,9 +151,6 @@ object ImageStacker {
         try {
             var dark8 = darkBitmaps?.takeIf { it.isNotEmpty() }
                 ?.let { list ->
-                    // Master dark TIDAK boleh di-smooth/hot-removal: hot pixel di
-                    // master harus dipertahankan agar pengurangan dark benar-benar
-                    // menghilangkannya dari frame light.
                     val darkFloat = buildDarkMatFromBitmaps(list)
                     darkFloat?.let { d ->
                         val d8 = Mat()
@@ -168,8 +164,6 @@ object ImageStacker {
                     val flatFloat = buildFlatMatFromBitmaps(list, removeHotPixels)
                     flatFloat?.let { f ->
                         val f8 = Mat()
-                        // Flat ternormalisasi (rata-rata = 1.0); skala 255 agar
-                        // pembagian Core.divide(a, b, 255.0) = a di area normal.
                         f.convertTo(f8, CvType.CV_8UC3, 255.0)
                         f.release()
                         f8
@@ -181,22 +175,16 @@ object ImageStacker {
                 Imgproc.cvtColor(mat, mat, Imgproc.COLOR_RGBA2BGR)
                 val dark = dark8
                 val flat = flat8
-                // Kalibrasi hanya diterapkan bila ukuran cocok dengan frame ini;
-                // frame yang lebih kecil/berbeda aspek dilewati (bukan crash).
                 val darkFits = dark == null || (dark.cols() == mat.cols() && dark.rows() == mat.rows())
                 val flatFits = flat == null || (flat.cols() == mat.cols() && flat.rows() == mat.rows())
                 if (dark != null && darkFits) {
-                    // Kurangi master dark frame (bias sensor) dari tiap frame.
                     Core.subtract(mat, dark, mat)
                     Core.max(mat, Scalar.all(0.0), mat)
                 } else if (dark != null) {
                     Log.w(TAG, "Dark frame dilewati untuk satu frame: ukuran ${dark.cols()}x${dark.rows()} != ${mat.cols()}x${mat.rows()}.")
                 }
-                // Hot pixel dibersihkan SETELAH dark subtraction, jadi spike
-                // sensor yang tersisa (bukan bias) yang dihilangkan.
                 if (removeHotPixels) mat = removeHotPixels(mat)
                 if (flat != null && flatFits) {
-                    // Flat-field correction: bagi tiap piksel dengan master flat.
                     Core.divide(mat, flat, mat, 255.0, CvType.CV_8U)
                 } else if (flat != null) {
                     Log.w(TAG, "Flat frame dilewati untuk satu frame: ukuran ${flat.cols()}x${flat.rows()} != ${mat.cols()}x${mat.rows()}.")
@@ -207,16 +195,9 @@ object ImageStacker {
                 grays.add(gray)
             }
 
+            // Ekstraksi latar tidak dilakukan sebelum deteksi bintang agar bintang
+            // redup tidak ikut terhapus sebelum alignment.
 
-            // NOTE: Background extraction is NOT applied here (before star detection).
-            // It is applied per-frame inside loadAlignedFrame() AFTER warping,
-            // which is the correct Sequator-equivalent behavior.
-            // Extracting background before star detection would remove faint stars
-            // and corrupt alignment accuracy.
-
-            // Deteksi trail bintang (astro): frame dengan elongasi jauh di atas
-            // median set dibuang sebelum align, dan frame acuan dipilih dari sisa
-            // set agar bintang yang memanjang tidak menodai transform.
             val trailScores = if (astroMode) grays.map { frameTrailScore(it) } else emptyList()
             val trailSkips = if (astroMode) trailSkipSet(trailScores) else emptySet()
             val refIndex = pickReferenceIndex(grays, astroMode, trailSkips, trailScores)
@@ -231,9 +212,8 @@ object ImageStacker {
             if (astroMode && medianTrail > TRAIL_WARN_ELONG) {
                 Log.w(
                     TAG,
-                    "PERINGATAN TRAIL: elongasi bintang median ${"%.1f".format(medianTrail)}x — SEMUA frame memanjang. " +
-                        "Hasil stack akan ikut memanjang. Gunakan shutter \u2264 2 dtk dan ISO lebih tinggi (bintang bulat) " +
-                        "agar StackScan bisa menghasilkan bintang yang tajam.",
+                    "PERINGATAN TRAIL: elongasi bintang median ${"%.1f".format(medianTrail)}x — SEMUA frame memanjang/goyang. " +
+                        "Hasil stack bisa ikut memanjang. Gunakan shutter \u2264 2 dtk, tripod/penyangga, dan ISO lebih tinggi.",
                 )
             }
             if (refIndex != 0) {
@@ -244,9 +224,6 @@ object ImageStacker {
             aligned.add(reference)
             alignedReference = reference
 
-            // Validasi kalibrasi: dark/flat harus kompatibel ukurannya dengan
-            // frame acuan. Bila tidak, frame kalibrasi dilewati dengan alasan
-            // yang jelas (bukan error diam-diam).
             val refW = reference.cols()
             val refH = reference.rows()
             if (dark8 != null && (dark8.cols() != refW || dark8.rows() != refH)) {
@@ -338,14 +315,12 @@ object ImageStacker {
 
             if (usedFrames < 2) {
                 error(
-                    "Tidak ada frame yang bisa disejajarkan (0 dari ${bitmaps.size} berhasil). " +
-                        "Penyebab umum: campuran foto dengan ukuran/rasio berbeda, gambar terlalu gelap, " +
-                        "atau blur. Coba pakai foto dari kamera yang sama dan kurangi jumlahnya.",
+                    "Tidak ada frame yang bisa disejajarkan dengan presisi (0 dari ${bitmaps.size} berhasil). " +
+                        "Penyebab umum: foto goyang/blur, bintang memanjang, atau ukuran/rasio berbeda. " +
+                        "Coba gunakan penyangga/tripod dan foto dengan bintang yang lebih bulat.",
                 )
             }
 
-            // Untuk penyesuaian kecerahan langit, pakai sky mask bila tersedia
-            // (gamma hanya menyentuh langit, tanah tetap utuh).
             if (skyMask == null && skyBrightness > 0.001f) {
                 skyMask = buildSkyMask(referenceGray)
             }
@@ -359,7 +334,7 @@ object ImageStacker {
                         else -> "kappa-sigma"
                     } + ")...",
             )
-            var stacked = when {
+            val stacked = when {
                 medianMode -> medianStack(aligned, stackingFactors(exposureNormalize, aligned))
                 lightenMode -> maxStack(aligned, stackingFactors(exposureNormalize, aligned))
                 else -> {
@@ -421,12 +396,7 @@ object ImageStacker {
     ): StackResult {
         require(uris.size >= 2) { "Butuh minimal 2 foto untuk stacking." }
         ensureIccLoaded(context)
-        // Batas resolusi kerja disesuaikan dengan kapasitas memori perangkat,
-        // agar mode Full/Asli tidak langsung OOM (array statistik streaming
-        // berukuran O(piksel) dan heap Android terbatas).
         val working = heapSafeMaxDim(maxDim)
-        // Mode Median berlaku untuk batch (≤16 frame); di Mode Pro streaming
-        // memakai kappa-sigma karena median memerlukan seluruh nilai per piksel.
         val dark = buildDarkMat(context, darkUris, working)
         val flat = buildFlatMat(context, flatUris, working, removeHotPixels)
         return try {
@@ -581,7 +551,6 @@ object ImageStacker {
         onProgress(0.02f, "Frame 1/$n — menyiapkan (lighten)...")
         val maxVal = refData.copyOf()
         val refLum = luminanceOf(refData)
-        // refData tidak dipakai lagi setelah frame referensi diproses.
         var usedFrames = 1
         val adjustMask = if (skyBrightness > 0.001f) buildSkyMask(referenceGray) else null
 
@@ -613,9 +582,9 @@ object ImageStacker {
 
         if (usedFrames < 2) {
             error(
-                "Tidak ada frame yang bisa disejajarkan (0 dari $n berhasil). " +
-                    "Penyebab umum: campuran foto dengan ukuran/rasio berbeda, gambar terlalu gelap, " +
-                    "atau blur. Coba pakai foto dari kamera yang sama dan kurangi jumlahnya.",
+                "Tidak ada frame yang bisa disejajarkan dengan presisi (0 dari $n berhasil). " +
+                    "Penyebab umum: foto goyang/blur, bintang memanjang, atau ukuran/rasio berbeda. " +
+                    "Coba gunakan penyangga/tripod dan foto dengan bintang yang lebih bulat.",
             )
         }
 
@@ -675,8 +644,6 @@ object ImageStacker {
         val mean = refData.copyOf()
         var sumsq = FloatArray(pixelCount)
         val refLum = luminanceOf(refData)
-        // refData hanya dibutuhkan di pass 1 (frame 0 masuk lewat mean di atas);
-        // di pass 2 frame 0 di-align ulang agar tidak menahan array 200MB+ di heap.
         refData = FloatArray(0)
 
         var usedFrames = 1
@@ -708,9 +675,9 @@ object ImageStacker {
             referenceGray.release()
             reference.release()
             error(
-                "Tidak ada frame yang bisa disejajarkan (0 dari $n berhasil). " +
-                    "Penyebab umum: campuran foto dengan ukuran/rasio berbeda, gambar terlalu gelap, " +
-                    "atau blur. Coba pakai foto dari kamera yang sama dan kurangi jumlahnya.",
+                "Tidak ada frame yang bisa disejajarkan dengan presisi (0 dari $n berhasil). " +
+                    "Penyebab umum: foto goyang/blur, bintang memanjang, atau ukuran/rasio berbeda. " +
+                    "Coba gunakan penyangga/tripod dan foto dengan bintang yang lebih bulat.",
             )
         }
 
@@ -719,7 +686,6 @@ object ImageStacker {
         onProgress(0.45f, "Menggabungkan $usedFrames foto (kappa-sigma streaming, pass 2/2)...")
         val clipSum = FloatArray(pixelCount)
         val clipCount = IntArray(pixelCount)
-        // Frame 0 (referensi) ikut di-klip seperti frame lain.
         val first = loadAlignedFrame(
             context, uris[0], maxDim, referenceGray, reference.size(), astroMode, eccCriteria,
             removeHotPixels, freezeGround, horizonFraction, autoSkyMask, dark, flat,
@@ -728,7 +694,7 @@ object ImageStacker {
             val data = FloatArray(pixelCount)
             first.get(0, 0, data)
             val factor = if (exposureNormalize) exposureFactorFor(data, refLum) else 1.0
-            accumulateClip(clipSum, clipCount, data, mean, sumsq, count, factor, kappa)
+            accumulateClip(clipSum, clipCount, data, mean, sumsq, count, factor, kappa, kappaPasses)
             first.release()
         }
         for (i in 1 until n) {
@@ -744,7 +710,7 @@ object ImageStacker {
                 val data = FloatArray(pixelCount)
                 aligned.get(0, 0, data)
                 val factor = if (exposureNormalize) exposureFactorFor(data, refLum) else 1.0
-                accumulateClip(clipSum, clipCount, data, mean, sumsq, count, factor, kappa)
+                accumulateClip(clipSum, clipCount, data, mean, sumsq, count, factor, kappa, kappaPasses)
                 aligned.release()
             }
         }
@@ -790,10 +756,6 @@ object ImageStacker {
         }
     }
 
-    /** Memuat frame sebagai float 0..255. RAW 16-bit dipertahankan (v/257, bukan
-     *  >>8) agar bit dinamis langit tidak dibuang; kalibrasi dark/flat diterapkan
-     *  SEBELUM warp (konsisten di batch & streaming) supaya interpolasi warp tidak
-     *  mengotori koreksi kalibrasi. */
     private fun loadFrameMat(
         context: Context,
         uri: Uri,
@@ -846,8 +808,6 @@ object ImageStacker {
         if (size[0] <= 0 || size[1] <= 0) return null
         val width = size[0]
         val height = size[1]
-        // Bekerja di Mat CV_16UC3 dulu (hemat memori: resize & rotate 16-bit,
-        // konversi ke float baru dilakukan pada resolusi kerja).
         var raw = Mat(height, width, CvType.CV_16UC3)
         val row = ShortArray(width * 3)
         for (r in 0 until height) {
@@ -867,7 +827,6 @@ object ImageStacker {
             }
             raw.put(r, 0, row)
         }
-        // Orientasi EXIF tetap dihormati untuk RAW/DNG.
         val rotation = BitmapLoader.exifRotationDegrees(context, uri)
         if (rotation != 0) raw = rotateMat(raw, rotation)
         val (targetW, targetH) = fitSize(raw.cols(), raw.rows(), maxDim)
@@ -879,8 +838,6 @@ object ImageStacker {
         }
         raw.release()
         val f = Mat()
-        // 0..65535 -> 0..255 dengan presisi sub-8-bit: langit ADU < 256 tetap
-        // punya nilai, jadi TIFF 16-bit berisi data dinamis nyata.
         out.convertTo(f, CvType.CV_32FC3, 1.0 / 257.0)
         out.release()
         return f
@@ -922,8 +879,6 @@ object ImageStacker {
         var count = 0
         var skipped = 0
         for (uri in darkUris) {
-            // Dark frame dibaca apa adanya (tanpa hot-removal) supaya hot pixel
-            // ikut ter-ratakan di master dark dan bisa dikurangi dari light.
             val frame = loadFrameFloat(context, uri, maxDim, false) ?: continue
             if (sum == null) {
                 width = frame.width
@@ -959,10 +914,9 @@ object ImageStacker {
         var skipped = 0
         for (bmp in darkBitmaps) {
             try {
-                var mat = Mat()
+                val mat = Mat()
                 Utils.bitmapToMat(bmp, mat)
                 Imgproc.cvtColor(mat, mat, Imgproc.COLOR_RGBA2BGR)
-                // Tanpa hot-removal: hot pixel di master dark dipertahankan.
                 val f = Mat()
                 mat.convertTo(f, CvType.CV_32FC3)
                 mat.release()
@@ -1108,9 +1062,6 @@ object ImageStacker {
     }
 
     private fun normalizeFlat(flat: Mat): Mat {
-        // Normalisasi: rata-rata luminansi = 1.0 supaya koreksi flat tidak
-        // mengubah kecerahan keseluruhan. Nilai sangat rendah dibatasi agar
-        // pembagian tidak meledak di sudut gelap vignette.
         val mean = Core.mean(flat)
         val lum = 0.299 * mean.`val`[0] + 0.587 * mean.`val`[1] + 0.114 * mean.`val`[2]
         if (lum > 0.01) {
@@ -1194,9 +1145,6 @@ object ImageStacker {
     }
 
     private fun toneMapHdr(input: Mat): Mat {
-        // Komposisi HDR ala Sequator: kompres rentang dinamis pada LUMINANCE
-        // (Reinhard: out = x/(1+x)) lalu skala RGB dengan rasio yang sama,
-        // agar hue/rasio warna tidak bergeser seperti pemetaan per-kanal.
         val data = FloatArray(input.cols() * input.rows() * 3)
         input.get(0, 0, data)
         for (p in 0 until data.size step 3) {
@@ -1250,12 +1198,8 @@ object ImageStacker {
                 val bmp = matToBitmap(aligned)
                 aligned.release()
                 if (first == null) {
-                    // Frame pertama jadi result.bitmap (disimpan StackWorker sebagai hasil utama).
                     first = bmp
                 } else {
-                    // Frame lain langsung disimpan ke galeri lalu di-recycle. Menahan seluruh
-                    // Bitmap di heap rawan OOM bila frame banyak; stream-save memakai memori
-                    // konstan berapa pun jumlah frame.
                     ImageSaver.save(context, bmp)
                     bmp.recycle()
                 }
@@ -1266,9 +1210,9 @@ object ImageStacker {
 
         if (used < 2) {
             error(
-                "Tidak ada frame yang bisa disejajarkan (0 dari $n berhasil). " +
-                    "Penyebab umum: campuran foto dengan ukuran/rasio berbeda, gambar terlalu gelap, " +
-                    "atau blur. Coba pakai foto dari kamera yang sama dan kurangi jumlahnya.",
+                "Tidak ada frame yang bisa disejajarkan dengan presisi (0 dari $n berhasil). " +
+                    "Penyebab umum: foto goyang/blur, bintang memanjang, atau ukuran/rasio berbeda. " +
+                    "Coba gunakan penyangga/tripod dan foto dengan bintang yang lebih bulat.",
             )
         }
 
@@ -1331,8 +1275,8 @@ object ImageStacker {
             if (astroMode && trailScore > TRAIL_STREAM_SKIP_ELONG) {
                 Log.w(
                     TAG,
-                    "Frame trail ekstrem (elongasi ${"%.1f".format(trailScore)}x) dibuang — " +
-                        "melebihi batas $TRAIL_STREAM_SKIP_ELONG (frame goyang/rusak).",
+                    "Frame trail/goyang ekstrem (elongasi ${"%.1f".format(trailScore)}x) dibuang — " +
+                        "melebihi batas $TRAIL_STREAM_SKIP_ELONG.",
                 )
                 gray.release()
                 mat.release()
@@ -1340,14 +1284,11 @@ object ImageStacker {
             } else if (astroMode && trailScore > TRAIL_WARN_ELONG) {
                 Log.w(
                     TAG,
-                    "PERINGATAN TRAIL: frame memanjang ${"%.1f".format(trailScore)}x — hasil stack bisa ikut " +
-                        "memanjang. Gunakan shutter \u2264 2 dtk / ISO lebih tinggi agar bintang bulat.",
+                    "PERINGATAN TRAIL: frame memanjang/goyang ${"%.1f".format(trailScore)}x — hasil stack bisa ikut " +
+                        "memanjang. Gunakan shutter \u2264 2 dtk / tripod / ISO lebih tinggi agar bintang bulat.",
                 )
             }
-            var grayRef = sameSizeAsReference(referenceGray, gray)
-            // NOTE: Background extraction is NOT applied here (before star detection).
-            // It is applied AFTER warping in the alignment step, which is the correct
-            // Sequator-equivalent behavior.
+            val grayRef = sameSizeAsReference(referenceGray, gray)
             val skyWarp = if (astroMode) {
                 starWarp(referenceGray, grayRef)
                     ?: eccWarp(referenceGray, grayRef, Video.MOTION_EUCLIDEAN, eccCriteria, 0.15)
@@ -1367,8 +1308,6 @@ object ImageStacker {
                 groundWarp?.release()
                 return null
             }
-            // Mask hanya dibutuhkan bila ada blend langit/tanah (freezeGround);
-            // selain itu jangan dibangun agar tidak bocor & tidak buang waktu.
             val skyMask = if (autoSkyMask && astroMode && groundWarp != null) buildSkyMask(referenceGray) else null
             val outSky = Mat()
             Imgproc.warpAffine(
@@ -1402,7 +1341,6 @@ object ImageStacker {
             skyWarp.release()
             groundWarp?.release()
             mat.release()
-            // Kembalikan dalam float agar get(float[]) pada pemanggil aman.
             val outFloat = Mat()
             out.convertTo(outFloat, CvType.CV_32FC3)
             out.release()
@@ -1432,36 +1370,49 @@ object ImageStacker {
         count: Float,
         factor: Double,
         kappa: Double,
+        kappaPasses: Int = 1,
     ) {
+        if (count.toInt() <= 3) {
+            for (p in data.indices) {
+                clipSum[p] += (data[p] * factor).toFloat()
+                clipCount[p]++
+            }
+            return
+        }
+        val effectiveKappa = if (count.toInt() in 4..7) kappa * 1.25 else kappa
+        val effectivePasses = if (count.toInt() in 4..7) minOf(kappaPasses, 1) else max(1, kappaPasses)
         for (p in data.indices) {
             val v = (data[p] * factor).toFloat()
+            var center = mean[p].toDouble()
             val variance = (sumsq[p] / count).coerceAtLeast(0f)
-            val sigma = max(2f, sqrt(variance)).toFloat()
-            if (abs(v - mean[p]) <= kappa * sigma) {
+            var sigma = max(2.0, sqrt(variance.toDouble()))
+            var accepted = true
+            repeat(effectivePasses) {
+                if (abs(v - center) > effectiveKappa * sigma) {
+                    accepted = false
+                    return@repeat
+                }
+                sigma = max(2.0, sqrt(variance.toDouble()) * 0.95)
+                center = (center + v) / 2.0
+            }
+            if (accepted) {
                 clipSum[p] += v
                 clipCount[p]++
             }
         }
     }
 
-    /**
-     * Robust luminance using background region statistics (BAGIAN 12).
-     * Uses median of lower 50th percentile to avoid bright stars and
-     * light pollution gradient biasing the measurement.
-     */
     private fun luminanceOf(data: FloatArray): Double {
         val n = data.size / 3
         if (n <= 0) return 1.0
-        // Sample luminance for every 4th pixel (performance on Android)
         val sampled = mutableListOf<Float>()
         var i = 0
         while (i + 2 < data.size) {
             sampled.add((0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]).toFloat())
-            i += 12 // every 4th pixel (3 channels × 4 = 12 stride)
+            i += 12
         }
         if (sampled.isEmpty()) return 1.0
         sampled.sort()
-        // Use median of lower half (background region, avoiding bright sources)
         val halfSize = sampled.size / 2
         val lowerHalf = sampled.subList(0, halfSize.coerceAtLeast(1))
         return lowerHalf.average().coerceAtLeast(0.001)
@@ -1479,30 +1430,25 @@ object ImageStacker {
         if (grays.size <= 1) return 0
         var best = -1
         var bestScore = Double.NEGATIVE_INFINITY
-        // Pass 0: pilih dari frame yang tidak dibuang trail. Pass 1: fallback
-        // (tak mungkin terjadi normalnya) bila semua frame tereksklusi.
         for (pass in 0..1) {
             for (i in grays.indices) {
                 if (pass == 0 && i in excluded) continue
                 val base = if (astroMode) {
-                    // Astro: star count + roundness bonus + SNR + sharpness.
                     val blobs = findStarBlobs(grays[i])
                     val starCount = blobs.size.toDouble()
                     val roundStars = blobs.count { it.classification == StarType.STAR_POINT }.toDouble()
                     val roundRatio = if (starCount > 0) roundStars / starCount else 0.0
                     val avgSNR = if (blobs.isNotEmpty()) blobs.map { it.peakIntensity / (it.meanIntensity + 1.0) }.average() else 0.0
                     starCount * 50.0 +
-                        roundRatio * 200.0 +
-                        roundStars * 80.0 +
+                        roundRatio * 250.0 +
+                        roundStars * 90.0 +
                         avgSNR * 30.0 +
                         textureScore(grays[i])
                 } else {
                     textureScore(grays[i])
                 }
-                // Hukuman elongasi: frame acuan yang memanjang menularkan trail-nya
-                // ke seluruh hasil stack, jadi preferensikan frame berbintang bulat.
                 val trail = trailScores?.getOrNull(i) ?: 1.0
-                val penalty = if (astroMode) max(0.0, trail - 1.2) * 300.0 else 0.0
+                val penalty = if (astroMode) max(0.0, trail - 1.2) * 350.0 else 0.0
                 val score = base - penalty
                 if (score > bestScore) {
                     bestScore = score
@@ -1515,7 +1461,6 @@ object ImageStacker {
     }
 
     private fun textureScore(gray: Mat): Double {
-        // Aproksimasi ketajaman: varians intensitas (frame blur -> varians rendah).
         return try {
             val mean = MatOfDouble()
             val stddev = MatOfDouble()
@@ -1582,8 +1527,6 @@ object ImageStacker {
         criteria: TermCriteria,
         minScore: Double,
     ): Mat? {
-        // OpenCV mensyaratkan warpMatrix ber-tipe CV_32FC1 untuk findTransformECC
-        // (CV_64F akan melempar error sehingga ECC selalu gagal).
         val warp = Mat.eye(2, 3, CvType.CV_32F)
         return try {
             val score = Video.findTransformECC(reference, moving, warp, motionType, criteria)
@@ -1619,27 +1562,20 @@ object ImageStacker {
             return null
         }
 
-        // Anchor hanya bintang bulat: centroidnya stabil, sedangkan inti saturasi
-        // yang memanjang punya centroid bias di sepanjang sumbu trail sehingga
-        // menarik transform ke arah yang salah. Fallback ke semua blob bila bintang
-        // bulatnya kurang dari minimum (mis. semua frame memang trail).
-        val refRound = refStars.filter { it.elongation <= ROUND_STAR_ELONG_MAX }
-        val movRound = movStars.filter { it.elongation <= ROUND_STAR_ELONG_MAX }
-        val roundAnchors = refRound.size >= MIN_STARS_COUNT && movRound.size >= MIN_STARS_COUNT
-        val refAnchors = if (roundAnchors) refRound else refStars
-        val movAnchors = if (roundAnchors) movRound else movStars
-        if (!roundAnchors) {
+        // Hanya gunakan bintang bulat sebagai anchor agar centroid tidak bias ke arah
+        // goyangan/trail. Jika bintang bulat kurang dari batas minimum, jangan pakai
+        // bintang memanjang agar transform tidak melenceng.
+        val refAnchors = refStars.filter { it.elongation <= ROUND_STAR_ELONG_MAX }
+        val movAnchors = movStars.filter { it.elongation <= ROUND_STAR_ELONG_MAX }
+        if (refAnchors.size < MIN_STARS_COUNT || movAnchors.size < MIN_STARS_COUNT) {
             Log.w(
                 TAG,
-                "Star align: bintang bulat < $MIN_STARS_COUNT (acuan=${refRound.size}, frame=${movRound.size}); " +
-                    "pakai anchor campuran (hasil bisa kurang presisi di bintang memanjang).",
+                "Star align ditolak: bintang bulat kurang dari $MIN_STARS_COUNT " +
+                    "(acuan=${refAnchors.size}, frame=${movAnchors.size}) — frame kemungkinan goyang/memanjang.",
             )
+            return null
         }
 
-        // Bootstrap: korelasi fase peta bintang (256×256) untuk estimasi
-        // pergeseran global kasar. Mempersempit jendela pencarian NN dari
-        // MAX_STAR_MATCH_DIST menjadi ~30px, drastis mengurangi false match
-        // di medan bintang padat.
         var coarseShiftX: Double
         var coarseShiftY: Double
         try {
@@ -1661,15 +1597,14 @@ object ImageStacker {
             val phaseResult = Imgproc.phaseCorrelate(refMap, movMap)
             coarseShiftX = phaseResult.x * (1.0 / scaleX)
             coarseShiftY = phaseResult.y * (1.0 / scaleY)
-            refMap.release(); movMap.release()
+            refMap.release()
+            movMap.release()
             Log.i(TAG, "Phase bootstrap: shift=(%.1f, %.1f) px".format(coarseShiftX, coarseShiftY))
         } catch (_: Throwable) {
             coarseShiftX = 0.0
             coarseShiftY = 0.0
         }
 
-        // Jendela pencarian NN: bootstrap sempit bila pergeseran kecil,
-        // fallback lebar bila bootstrap tidak tersedia atau pergeseran besar.
         val nnWindow = if (abs(coarseShiftX) < 100.0 && abs(coarseShiftY) < 100.0) {
             max(30.0, hypot(coarseShiftX, coarseShiftY) + 20.0)
         } else {
@@ -1681,7 +1616,6 @@ object ImageStacker {
         val used = BooleanArray(movAnchors.size)
 
         for (refStar in refAnchors) {
-            // Offset: cari di sekitar posisi refStar - coarseShift.
             val targetX = refStar.x - coarseShiftX
             val targetY = refStar.y - coarseShiftY
             var bestIndex = -1
@@ -1701,8 +1635,6 @@ object ImageStacker {
                     secondDist = d
                 }
             }
-            // Uji rasio tetangga terdekat (Lowe): pasangan ambigu ditolak sehingga
-            // rotasi frame beberapa derajat tidak langsung mematahkan pencocokan.
             if (bestIndex >= 0 && (secondIndex < 0 || bestDist < secondDist * STAR_MATCH_RATIO)) {
                 used[bestIndex] = true
                 pairRef.add(Point(refStar.x, refStar.y))
@@ -1733,8 +1665,6 @@ object ImageStacker {
                     null
                 } else {
                     val residual = starAlignResidualPx(affine, pairRef, pairMov, inlierFlags)
-                    // Bila residual inlier masih di atas ambang, perhalus sub-piksel
-                    // dengan ECC yang di-seed dari warp bintang (residual < ~0,3px).
                     val refined = if (residual != null && residual > STAR_REFINE_RESIDUAL_PX) {
                         refineStarWarp(reference, moving, affine)
                     } else {
@@ -1746,7 +1676,6 @@ object ImageStacker {
                     if (refined != null && residual != null) {
                         val refinedResidual = starAlignResidualPx(refined, pairRef, pairMov, inlierFlags)
                         if (refinedResidual == null || refinedResidual <= residual + 0.05) {
-                            // Refinement diterima bila residual tidak memburuk.
                             finalWarp = refined
                             finalResidual = refinedResidual ?: residual
                             useRefined = true
@@ -1776,7 +1705,7 @@ object ImageStacker {
                                 "(${100.0 * inlierCount / pairRef.size.coerceAtLeast(1)}%), " +
                                 "residual=${"%.2f".format(finalResidual ?: 0.0)}px" +
                                 (if (useRefined) " (diperhalus ECC)" else "") +
-                                (if (roundAnchors) " (anchor bulat)" else " (anchor campuran)") + ".",
+                                " (anchor bulat).",
                         )
                         finalWarp
                     }
@@ -1787,12 +1716,6 @@ object ImageStacker {
         }
     }
 
-    /**
-     * Median jarak (px) antara posisi bintang terprediksi oleh warp affine dan posisi
-     * bintang yang benar-benar terdeteksi, dihitung hanya untuk inlier RANSAC.
-     * Nilai ini = sisa ketidaksejajaran yang tidak mampu dimodelkan affine RANSAC
-     * (noise deteksi, aberasi/distorsi lensa); sumber utama bintang memanjang.
-     */
     private fun starAlignResidualPx(
         warp: Mat,
         pairRef: List<Point>,
@@ -1823,10 +1746,6 @@ object ImageStacker {
         }
     }
 
-    /**
-     * Refinement ECC (MOTION_AFFINE) yang di-seed dari warp bintang: memperbaiki
-     * sisa ketidaksejajaran sub-piksel sebelum frame di-warp & di-stack.
-     */
     private fun refineStarWarp(reference: Mat, moving: Mat, seed: Mat): Mat? {
         val warp = Mat()
         seed.convertTo(warp, CvType.CV_32F)
@@ -1865,7 +1784,6 @@ object ImageStacker {
     private const val ELONGATION_STAR_THRESHOLD = 1.8
     private const val ELONGATION_TRAIL_THRESHOLD = 3.5
     private const val MIN_AREA_FOR_STAR = 3.0
-    private const val MAX_AREA_FOR_NOISE = 2.0
 
     private fun classifyStar(elongation: Double, area: Double, peakIntensity: Double): StarType {
         if (area < MIN_AREA_FOR_STAR || peakIntensity < 5.0) return StarType.NOISE
@@ -1878,7 +1796,6 @@ object ImageStacker {
         return try {
             val w = gray.cols()
             val h = gray.rows()
-            // Konversi ke float untuk presisi sub-piksel.
             val f32 = Mat()
             if (gray.depth() == CvType.CV_32F) {
                 gray.copyTo(f32)
@@ -1886,21 +1803,18 @@ object ImageStacker {
                 gray.convertTo(f32, CvType.CV_32F)
             }
 
-            // 1) Background estimasi: resize kecil → kembali (mean filter kasar).
             val small = Mat()
             Imgproc.resize(f32, small, Size(64.0, 64.0), 0.0, 0.0, Imgproc.INTER_AREA)
             val bg = Mat()
             Imgproc.resize(small, bg, Size(w.toDouble(), h.toDouble()), 0.0, 0.0, Imgproc.INTER_LINEAR)
             small.release()
 
-            // 2) Residual = f32 - bg.
             val resid = Mat()
             Core.subtract(f32, bg, resid)
 
-            // 3) Noise σ robust via MAD di residual yang di-downscale (128×128).
             val residSmall = Mat()
             Imgproc.resize(resid, residSmall, Size(128.0, 128.0), 0.0, 0.0, Imgproc.INTER_AREA)
-            val flat = residSmall.reshape(1, 1) // 1 × 16384
+            val flat = residSmall.reshape(1, 1)
             val sorted = Mat()
             Core.sort(flat, sorted, Core.SORT_EVERY_ROW or Core.SORT_ASCENDING)
             val n = sorted.cols()
@@ -1911,30 +1825,31 @@ object ImageStacker {
             Core.sort(ad, sortedAd, Core.SORT_EVERY_ROW or Core.SORT_ASCENDING)
             val mad = sortedAd.get(0, n / 2)[0]
             val sigma128 = 1.4826 * mad
-            // Scale σ ke resolusi penuh: noise turun dengan sqrt(pengurangan piksel).
             val scaleFactor = sqrt((w.toDouble() * h.toDouble()) / (128.0 * 128.0))
             val sigmaFull = sigma128 * scaleFactor
             val kDetect = 3.5
             val floorPx = 3.0
-            residSmall.release(); flat.release(); sorted.release(); ad.release(); sortedAd.release()
+            residSmall.release()
+            flat.release()
+            sorted.release()
+            ad.release()
+            sortedAd.release()
 
-            // 4) Threshold map: bg + max(k*σ, floor).
             val thrVal = max(kDetect * sigmaFull, floorPx)
             val thr = Mat()
             Core.add(bg, Scalar.all(thrVal), thr)
 
-            // 5) Local maxima: dilate 3×3 lalu compare.
             val dilated = Mat()
             Imgproc.dilate(f32, dilated, Mat.ones(3, 3, CvType.CV_32F))
             val peakMask = Mat()
-            Core.compare(f32, dilated, peakMask, Core.CMP_GE) // peak == dilated
+            Core.compare(f32, dilated, peakMask, Core.CMP_GE)
             val aboveThr = Mat()
             Core.compare(f32, thr, aboveThr, Core.CMP_GT)
             val combined = Mat()
             Core.bitwise_and(peakMask, aboveThr, combined)
-            dilated.release(); aboveThr.release()
+            dilated.release()
+            aboveThr.release()
 
-            // 6) Dapatkan koordinat piksel peak.
             val points = MatOfPoint()
             Core.findNonZero(combined, points)
             combined.release()
@@ -1953,21 +1868,19 @@ object ImageStacker {
                 val bgPatch = Mat(bg, org.opencv.core.Rect(xa, ya, xb - xa, yb - ya))
                 val diff = Mat()
                 Core.subtract(patch, bgPatch, diff)
-                // Weight = max(diff, 0)² — bintang di atas background.
                 val wgt = Mat()
                 Core.max(diff, Mat.zeros(diff.size(), CvType.CV_32F), diff)
                 Core.multiply(diff, diff, wgt, 1.0, CvType.CV_32F)
                 val s = Core.sumElems(wgt).`val`[0].toFloat().toDouble()
-                if (s <= 0.0) { diff.release(); wgt.release(); continue }
-                // Compute peak and mean BEFORE releasing diff
+                if (s <= 0.0) {
+                    diff.release()
+                    wgt.release()
+                    continue
+                }
                 val peakVal = Core.minMaxLoc(diff).maxVal
                 val sumDiff = Core.sumElems(diff).`val`[0]
                 diff.release()
 
-                // Weighted centroid.
-                val yyArr = Mat()
-                val xxArr = Mat()
-                // Buat grid koordinat [ya..yb) × [xa..xb).
                 val rows = yb - ya
                 val cols = xb - xa
                 val yyData = FloatArray(rows * cols)
@@ -1988,27 +1901,34 @@ object ImageStacker {
                 Core.multiply(yy, wgt, cyMat, 1.0, CvType.CV_32F)
                 val cx = Core.sumElems(cxMat).`val`[0] / s
                 val cy = Core.sumElems(cyMat).`val`[0] / s
-                // Elongation dari momen orde-2 berbobot (SEBELUM wgt di-release).
-                var mu20 = 0.0; var mu02 = 0.0; var mu11 = 0.0
+
+                var mu20 = 0.0
+                var mu02 = 0.0
+                var mu11 = 0.0
                 for (row in 0 until rows) {
+                    val dy = (ya + row) - cy
                     for (col in 0 until cols) {
                         val weight = wgt.get(row, col)[0].toDouble()
-                        val dx = (ya + row) - cy
-                        val dx2 = (xa + col) - cx
-                        mu20 += weight * dx2 * dx2
-                        mu02 += weight * dx * dx
-                        mu11 += weight * dx2 * dx
+                        val dx = (xa + col) - cx
+                        mu20 += weight * dx * dx
+                        mu02 += weight * dy * dy
+                        mu11 += weight * dx * dy
                     }
                 }
-                mu20 /= s; mu02 /= s; mu11 /= s
+                mu20 /= s
+                mu02 /= s
+                mu11 /= s
                 val trace = mu20 + mu02
                 val disc = sqrt(((mu20 - mu02) / 2.0).pow(2) + mu11 * mu11)
                 val lamMax = trace / 2.0 + disc
                 val lamMin = max(trace / 2.0 - disc, 1e-6)
                 val elongation = sqrt(lamMax / lamMin)
 
-                xx.release(); yy.release(); xxArr.release(); yyArr.release()
-                cxMat.release(); cyMat.release(); wgt.release()
+                xx.release()
+                yy.release()
+                cxMat.release()
+                cyMat.release()
+                wgt.release()
 
                 val peak = peakVal.toDouble()
                 val meanVal = if (s > 0) sumDiff / s else 0.0
@@ -2020,20 +1940,17 @@ object ImageStacker {
                 blobs.add(StarBlob(cx, cy, s, elongation, peak, meanVal, major, minor, orient, roundness, classification))
             }
             points.release()
-            f32.release(); bg.release(); resid.release(); thr.release(); peakMask.release()
+            f32.release()
+            bg.release()
+            resid.release()
+            thr.release()
+            peakMask.release()
             blobs
         } catch (t: Throwable) {
             emptyList()
         }
     }
 
-    private fun findStarPoints(gray: Mat): List<Point> =
-        findStarBlobs(gray).map { Point(it.x, it.y) }
-
-    /**
-     * Rasio sumbu utama (>= 1.0) sebuah blob dari momen orde-2; 1.0 = bulat,
-     * makin besar = makin memanjang.
-     */
     private fun blobElongation(moments: Moments): Double {
         val mu20 = moments.mu20 / moments.m00
         val mu02 = moments.mu02 / moments.m00
@@ -2045,11 +1962,6 @@ object ImageStacker {
         return sqrt(lamMax / lamMin)
     }
 
-    /**
-     * Skor trail sebuah frame: elongasi maksimum blob terang (ambang 35% dari
-     * puncak kecerahan, saringan ukuran agar bulan/langit terang tidak terhitung).
-     * Bintang bulat -> ~1,0-1,8; trail panjang -> 3+.
-     */
     private fun frameTrailScore(gray: Mat): Double {
         return try {
             if (gray.depth() != CvType.CV_8U) return 1.0
@@ -2077,11 +1989,6 @@ object ImageStacker {
         }
     }
 
-    /**
-     * Frame dengan trail jauh lebih parah daripada median set dibuang. Bila hampir
-     * semua frame memanjang (mis. semua memakai mode malam), tidak ada yang dibuang
-     * agar stacking tetap jalan; peringatan ditulis oleh pemanggil.
-     */
     private fun trailSkipSet(scores: List<Double>): Set<Int> {
         if (scores.size < MIN_FRAMES_AFTER_TRAIL_SKIP) return emptySet()
         val sorted = scores.sorted()
@@ -2102,8 +2009,6 @@ object ImageStacker {
         val maxVal = FloatArray(size)
         for (f in frames.indices) {
             val frame = frames[f]
-            // Frame berformat CV_8UC3; baca via byte[] lalu konversi ke float
-            // (get(float[]) hanya mendukung Mat ber-depth CV_32F).
             val dataBytes = ByteArray(size)
             frame.get(0, 0, dataBytes)
             val factor = factors[f]
@@ -2203,13 +2108,11 @@ object ImageStacker {
 
     private fun kappaSigmaMean(values: IntArray, n: Int, kappa: Double, kappaPasses: Int): Float {
         if (n <= 3) {
-            // Sedikit frame: jangan klip agresif — median saja (tahan outlier).
             return medianOf(values, n).toFloat()
         }
 
-        // 4-7 frame: satu pass konservatif (kappa sedikit dilonggarkan).
         val effectiveKappa = if (n in 4..7) kappa * 1.25 else kappa
-        val effectivePasses = if (n in 4..7) minOf(kappaPasses, 1) else kappaPasses
+        val effectivePasses = if (n in 4..7) minOf(kappaPasses, 1) else max(1, kappaPasses)
 
         val accepted = BooleanArray(n) { true }
         var center = medianOf(values, n)
@@ -2229,10 +2132,7 @@ object ImageStacker {
             if (count == 0) return@repeat
             val mean = sum / count
             val variance = (sumSq / count - mean * mean).coerceAtLeast(0.0)
-            // Sigma relatif terhadap rentang data aktual: lantai 1.5% rentang
-            // (bukan asumsi buta 0..255) agar tidak klip berlebihan.
             val dataRange = (values.maxOrNull()!! - values.minOrNull()!!).toDouble().coerceAtLeast(1.0)
-            // Floor konsisten dengan jalur streaming (sama-sama punya lantai 2).
             val sigma = max(max(2.0, 0.015 * dataRange), sqrt(variance))
             var changed = false
             for (i in 0 until n) {
@@ -2265,12 +2165,6 @@ object ImageStacker {
         }
     }
 
-    private fun meanOf(values: IntArray, n: Int): Float {
-        var sum = 0.0
-        for (i in 0 until n) sum += values[i]
-        return (sum / n).toFloat()
-    }
-
     private fun lightPollutionReduce(floatImage: Mat, strength: Float): Mat {
         val width = floatImage.cols()
         val height = floatImage.rows()
@@ -2279,9 +2173,6 @@ object ImageStacker {
         val small = Mat()
         Imgproc.resize(floatImage, small, Size(smallW, smallH), 0.0, 0.0, Imgproc.INTER_AREA)
 
-        // Model latar = blur dari erosi grid kecil. Latar ini SUDAH mengandung
-        // pedestal (glow global), jadi cukup kurangi satu kali — mengurangi lagi
-        // pedestal secara terpisah akan menggandakan pengurangan (double-subtract).
         val kernelSize = (smallW / 4.0).coerceIn(3.0, 16.0)
         val background = Mat()
         val kernel = Imgproc.getStructuringElement(
@@ -2331,11 +2222,6 @@ object ImageStacker {
     }
 
     private fun removeHotPixels(mat: Mat): Mat {
-        // Deteksi spike terisolasi: piksel jauh lebih terang dari SEMUA tetangganya
-        // (maks 8-tetangga) pada luminansi, bukan dari median kotak 3x3 yang ikut
-        // menghitung dirinya sendiri. Inti bintang 2-3 px punya tetangga terang,
-        // jadi tetap utuh. Mask dihitung dari grayscale agar aman untuk Mat 8U/32F
-        // multi-kanal (threshold OpenCV hanya mendukung single-channel).
         val single = if (mat.channels() == 1) mat else {
             val g = Mat()
             Imgproc.cvtColor(mat, g, Imgproc.COLOR_BGR2GRAY)
@@ -2343,12 +2229,10 @@ object ImageStacker {
         }
         val neighborMax = Mat()
         val kernel = Mat(3, 3, CvType.CV_8U, Scalar(1.0))
-        kernel.put(1, 1, 0.0) // pusat dikecualikan agar hanya tetangga yang dihitung
+        kernel.put(1, 1, 0.0)
         Imgproc.dilate(single, neighborMax, kernel)
         kernel.release()
-        // Ambang ADAPTIF: spike harus menonjol dari tetangga terdekatnya
-        // (maks 8-tetangga), bukan angka mutlak. Di langit gelap floor 12
-        // (skala 0..255) cukup; di area terang menyesuaikan 50% nilai tetangga.
+
         val thr = Mat()
         Core.multiply(neighborMax, Scalar.all(0.5), thr)
         Core.add(thr, Scalar.all(12.0), thr)
@@ -2398,8 +2282,6 @@ object ImageStacker {
             }
             result.put(row, 0, outRow)
         }
-        // Hasil dikembalikan 8U agar konsisten dengan frame lain di batch
-        // (max/median/sigma membaca via get(byte[]), hanya valid untuk CV_8U).
         val result8 = Mat()
         result.convertTo(result8, CvType.CV_8UC3)
         result.release()
@@ -2409,8 +2291,6 @@ object ImageStacker {
     }
 
     private fun blendSkyGroundMasked(outSky: Mat, outGround: Mat, mask: Mat): Mat {
-        // Blend per-piksel memakai sky mask: hasil = sky*mask + tanah*(1-mask).
-        // Mask 1 = langit (pakai alignment bintang), 0 = tanah (alignment affine).
         val skyF = Mat()
         outSky.convertTo(skyF, CvType.CV_32FC3)
         val groundF = Mat()
@@ -2455,58 +2335,57 @@ object ImageStacker {
     private fun buildSkyMask8(gray: Mat): Mat? {
         val h = gray.rows()
         val w = gray.cols()
-            val smallH = (64.0 * h / w).coerceIn(16.0, 128.0).roundToInt()
-            val small = Mat()
-            Imgproc.resize(gray, small, Size(64.0, smallH.toDouble()), 0.0, 0.0, Imgproc.INTER_AREA)
-            val rows = small.rows()
-            val cols = small.cols()
-            val data = ByteArray(rows * cols)
-            small.get(0, 0, data)
-            small.release()
-            // Tekstur per baris = rata-rata |gradien horizontal|. Langit halus
-            // (kecuali titik bintang kecil), foreground (tanah/pohon) kasar.
-            val rowTexture = FloatArray(rows)
-            for (r in 0 until rows) {
-                var sum = 0f
-                for (c in 1 until cols) {
-                    val d = (data[r * cols + c].toInt() and 0xFF) - (data[r * cols + c - 1].toInt() and 0xFF)
-                    sum += abs(d)
-                }
-                rowTexture[r] = sum / (cols - 1)
+        val smallH = (64.0 * h / w).coerceIn(16.0, 128.0).roundToInt()
+        val small = Mat()
+        Imgproc.resize(gray, small, Size(64.0, smallH.toDouble()), 0.0, 0.0, Imgproc.INTER_AREA)
+        val rows = small.rows()
+        val cols = small.cols()
+        val data = ByteArray(rows * cols)
+        small.get(0, 0, data)
+        small.release()
+
+        val rowTexture = FloatArray(rows)
+        for (r in 0 until rows) {
+            var sum = 0f
+            for (c in 1 until cols) {
+                val d = (data[r * cols + c].toInt() and 0xFF) - (data[r * cols + c - 1].toInt() and 0xFF)
+                sum += abs(d)
             }
-            val maxTex = rowTexture.maxOrNull() ?: return null
-            val th = maxOf(12f, maxTex * 0.35f)
-            var horizon = -1
-            var run = 0
-            for (r in 0 until rows) {
-                if (rowTexture[r] > th) {
-                    run++
-                } else {
-                    run = 0
-                }
-                if (run >= 2) {
-                    horizon = r
-                    break
+            rowTexture[r] = sum / (cols - 1)
+        }
+        val maxTex = rowTexture.maxOrNull() ?: return null
+        val th = maxOf(12f, maxTex * 0.35f)
+        var horizon = -1
+        var run = 0
+        for (r in 0 until rows) {
+            if (rowTexture[r] > th) {
+                run++
+            } else {
+                run = 0
+            }
+            if (run >= 2) {
+                horizon = r
+                break
+            }
+        }
+        if (horizon <= rows * 0.04 || horizon >= rows * 0.96) return null
+        val rampRows = (rows * 0.10).roundToInt().coerceAtLeast(2)
+        val mask = Mat.zeros(h, w, CvType.CV_32FC1)
+        val rowVals = FloatArray(w)
+        for (r in 0 until h) {
+            val rr = (r.toDouble() / h * rows).toInt().coerceIn(0, rows - 1)
+            val alpha = when {
+                rr < horizon - rampRows -> 1.0
+                rr > horizon + rampRows -> 0.0
+                else -> {
+                    val t = (rr - (horizon - rampRows)).toDouble() / (2.0 * rampRows)
+                    1.0 - t.coerceIn(0.0, 1.0)
                 }
             }
-            if (horizon <= rows * 0.04 || horizon >= rows * 0.96) return null
-            val rampRows = (rows * 0.10).roundToInt().coerceAtLeast(2)
-            val mask = Mat.zeros(h, w, CvType.CV_32FC1)
-            val rowVals = FloatArray(w)
-            for (r in 0 until h) {
-                val rr = (r.toDouble() / h * rows).toInt().coerceIn(0, rows - 1)
-                val alpha = when {
-                    rr < horizon - rampRows -> 1.0
-                    rr > horizon + rampRows -> 0.0
-                    else -> {
-                        val t = (rr - (horizon - rampRows)).toDouble() / (2.0 * rampRows)
-                        1.0 - t.coerceIn(0.0, 1.0)
-                    }
-                }
-                java.util.Arrays.fill(rowVals, alpha.toFloat())
-                mask.put(r, 0, rowVals)
-            }
-            return mask
+            java.util.Arrays.fill(rowVals, alpha.toFloat())
+            mask.put(r, 0, rowVals)
+        }
+        return mask
     }
 
     private fun enhanceStarColors(floatImage: Mat, strength: Float) {
@@ -2520,7 +2399,6 @@ object ImageStacker {
             val maxC = maxOf(b, g, r)
             val minC = minOf(b, g, r)
             val lum = 0.299 * r + 0.587 * g + 0.114 * b
-            // Kandidat bintang/nebula = piksel terang; latar gelap nyaris tak berubah.
             val starWeight = (lum / 255.0).coerceIn(0.0, 1.0)
             val factor = 1.0 + strength * starWeight
             val center = (maxC + minC) / 2.0
@@ -2573,11 +2451,19 @@ object ImageStacker {
         if (lightPollutionReduction && lprStrength > 0.001f) {
             onProgress(progressBase + 0.30f * span, "Mengurangi polusi cahaya langit...")
             stacked = lightPollutionReduce(stacked, lprStrength)
+        } else {
+            onProgress(progressBase + 0.34f * span, "Menghapus gradien residual (per-channel)...")
+            removeGradientPostStack(stacked, 0.5f)
         }
 
         if (vignetteCorrection && vignetteStrength > 0.001f) {
             onProgress(progressBase + 0.42f * span, "Menyamakan cahaya latar (gradien/vignette)...")
             stacked = vignetteCorrect(stacked, vignetteStrength)
+        }
+
+        if (skyMask == null) {
+            onProgress(progressBase + 0.46f * span, "Menetralkan warna latar...")
+            neutralizeBackgroundChannels(stacked, 0.25f)
         }
 
         if (skyBrightness > 0.001f) {
@@ -2591,30 +2477,9 @@ object ImageStacker {
         }
 
         if (autoBrightness) {
-            onProgress(progressBase + 0.63f * span, "Menyesuaikan kecerahan otomatis...")
+            onProgress(progressBase + 0.65f * span, "Menyesuaikan kecerahan otomatis...")
             autoBrightness(stacked)
         }
-
-        // ===== BAGIAN 13: POST-PROCESSING STAGES =====
-        // Stage 1: STACKED_LINEAR (already done above: LPR, vignette, sky brightness)
-
-        // Stage 2: BACKGROUND_CORRECTED -- per-channel gradient removal + neutralization
-        // Only apply if LPR was NOT already applied (avoid double subtraction)
-        if (!lightPollutionReduction || lprStrength <= 0.001f) {
-            onProgress(progressBase + 0.64f * span, "Menghapus gradien residual (per-channel)...")
-            removeGradientPostStack(stacked, 0.5f)
-        }
-        // Background neutralization: conservative, optional (skip for astro)
-        if (skyMask == null) {
-            onProgress(progressBase + 0.65f * span, "Menetralkan warna latar...")
-            neutralizeBackgroundChannels(stacked, 0.3f)
-        }
-
-        // Stage 3: STRETCHED -- color space conversion, brightness stretch
-        // (autoBrightness already applied above as percentileStretch)
-
-        // Stage 4: FINAL_ENHANCED -- color space, upscale, sharpen
-        // (handled below)
 
         stacked = convertColorSpace(stacked, colorSpace)
 
@@ -2644,9 +2509,6 @@ object ImageStacker {
             merged = small
         }
 
-        // Upscale 2x hanya untuk resolusi kerja sedang; dilewati saat binning 2x
-        // aktif (saling meniadakan = ukuran sama, detail justru berkurang) dan
-        // pada Full/Asli yang sudah sangat besar (memori jebol tanpa detail nyata).
         if (upscale2x && !mergePixels && merged.cols() <= 3072 && merged.rows() <= 3072) {
             onProgress(progressBase + 0.70f * span, "Memperbesar detail (2x)...")
             val big = Mat()
@@ -2684,9 +2546,6 @@ object ImageStacker {
 
     private fun applyWhiteBalance(floatImage: Mat, temperatureK: Int) {
         if (temperatureK == 6500) return
-        // BGR float 0..255. Konvensi seperti slider Temp Lightroom: nilai K adalah skala
-        // kontrol, bukan suhu fisik cahaya. K naik = lebih hangat (R naik, B turun),
-        // K turun = lebih dingin (B naik, R turun).
         val amount = ((temperatureK - 6500) / 3500f).coerceIn(-1f, 1f) * 0.45f
         val rGain = 1f + amount
         val bGain = 1f - amount
@@ -2718,8 +2577,6 @@ object ImageStacker {
         }
         val data = FloatArray(floatImage.cols() * floatImage.rows() * 3)
         floatImage.get(0, 0, data)
-        // Konversi colorimetric yang benar: linearisasi sRGB -> matriks ->
-        // re-encode TRC target (Adobe RGB gamma 2.19921875, Display P3 kurva sRGB).
         val n = data.size
         val linear = FloatArray(n)
         for (i in 0 until n) {
@@ -2751,10 +2608,6 @@ object ImageStacker {
         return floatImage
     }
 
-    /**
-     * Estimasi puncak memori jalur batch (bitmap ARGB + Mat frame + array
-     * sigma-clip + float output) untuk memutuskan apakah aman memakai batch.
-     */
     fun batchFitsMemory(frameCount: Int, maxDim: Int): Boolean {
         val pixels = maxDim.toLong() * maxDim
         val estimate = frameCount * 10L * pixels + 12L * pixels
@@ -2763,8 +2616,6 @@ object ImageStacker {
 
     private fun heapSafeMaxDim(requested: Int): Int {
         val maxHeap = Runtime.getRuntime().maxMemory()
-        // Estimasi heap Java per piksel untuk streaming kappa-sigma:
-        // mean + sumsq + clipSum + data transien (4× float) + clipCount (int).
         val bytesPerPixel = 52
         val budget = (maxHeap * 0.55).toLong()
         val safe = sqrt(budget.toDouble() / bytesPerPixel).toInt()
@@ -2784,8 +2635,6 @@ object ImageStacker {
             null
         }
         for (i in data.indices) {
-            // Tanpa mask: gamma global. Dengan mask: hanya piksel langit (mask>0)
-            // yang digammakan, tanah dipertahankan.
             if (maskData != null && maskData[i / 3] <= 0.001f) continue
             val v = data[i].coerceIn(0f, 255f) / 255f
             data[i] = 255f * v.toDouble().pow(exponent).toFloat()
@@ -2793,19 +2642,6 @@ object ImageStacker {
         floatImage.put(0, 0, data)
     }
 
-
-    // =====================================================================
-    // Sequator-equivalent pipeline: polynomial background extraction,
-    // percentile stretch, gradient removal, background neutralization
-    // =====================================================================
-
-    /**
-     * Polynomial sky background extraction (Sequator-equivalent).
-     * Fits a 2D quadratic surface to background pixels via least-squares,
-     * then up-samples the smooth model to full resolution. This removes
-     * light pollution gradients BEFORE star detection, drastically improving
-     * alignment accuracy.
-     */
     private fun extractSkyBackground(input: Mat, sampleStep: Int = 16): Mat? {
         return try {
             val w = input.cols()
@@ -2882,7 +2718,9 @@ object ImageStacker {
                 for (row in col + 1 until nCoeffs) {
                     if (abs(aug[row][col]) > abs(aug[maxRow][col])) maxRow = row
                 }
-                val tmp = aug[col]; aug[col] = aug[maxRow]; aug[maxRow] = tmp
+                val tmp = aug[col]
+                aug[col] = aug[maxRow]
+                aug[maxRow] = tmp
                 val pivot = aug[col][col]
                 if (abs(pivot) < 1e-12) return null
                 for (c in col until nCoeffs + 1) aug[col][c] /= pivot
@@ -2918,25 +2756,8 @@ object ImageStacker {
         }
     }
 
-    /**
-     * Subtract sky background model from a BGR float image.
-     */
-    private fun subtractSkyBackgroundFromBgr(mat: Mat, bg: Mat) {
-        val bg3 = Mat()
-        Imgproc.cvtColor(bg, bg3, Imgproc.COLOR_GRAY2BGR)
-        Core.subtract(mat, bg3, mat)
-        Core.max(mat, Scalar.all(0.0), mat)
-        Core.min(mat, Scalar.all(255.0), mat)
-        bg3.release()
-    }
-
-    /**
-     * BAGIAN 10: Extract sky background PER CHANNEL (R, G, B separately).
-     * Returns a BGR Mat with separate background models for each channel.
-     * This prevents color shift / green cast that grayscale background removal causes.
-     */
     private fun extractSkyBackgroundPerChannel(mat: Mat, sampleStep: Int = 16): Mat? {
-        try {
+        return try {
             val channels = ArrayList<Mat>()
             Core.split(mat, channels)
             val bgChannels = ArrayList<Mat>()
@@ -2945,7 +2766,6 @@ object ImageStacker {
                 if (bg != null) {
                     bgChannels.add(bg)
                 } else {
-                    // Fallback: use zeros if channel extraction fails
                     bgChannels.add(Mat.zeros(ch.size(), ch.type()))
                 }
             }
@@ -2953,18 +2773,13 @@ object ImageStacker {
             Core.merge(bgChannels, result)
             channels.forEach { it.release() }
             bgChannels.forEach { it.release() }
-            return result
+            result
         } catch (t: Throwable) {
             Log.w(TAG, "extractSkyBackgroundPerChannel gagal: ${t.message}")
-            return null
+            null
         }
     }
 
-    /**
-     * BAGIAN 10 + 11: Subtract per-channel sky background with strength control.
-     * strength: 0.0 = no subtraction, 1.0 = full subtraction.
-     * Uses mask to protect stars/bright objects from being subtracted.
-     */
     private fun subtractSkyBackgroundPerChannel(
         mat: Mat,
         bgModel: Mat,
@@ -2972,28 +2787,31 @@ object ImageStacker {
     ) {
         if (strength <= 0.001f) return
         try {
-            // Create star mask: protect bright pixels (stars, bright objects)
             val gray = Mat()
             Imgproc.cvtColor(mat, gray, Imgproc.COLOR_BGR2GRAY)
             val starMask = Mat()
             Imgproc.threshold(gray, starMask, 60.0, 255.0, Imgproc.THRESH_BINARY)
             gray.release()
-            // Dilate star mask to protect halo
+
             val kernel = Imgproc.getStructuringElement(Imgproc.MORPH_ELLIPSE, Size(5.0, 5.0))
             Imgproc.dilate(starMask, starMask, kernel)
             kernel.release()
-            // Invert: 0 = star region (don't subtract), 255 = background (subtract)
+
             val bgMask = Mat()
             Core.bitwise_not(starMask, bgMask)
             starMask.release()
 
-            // Subtract per-channel with strength
-            val subtracted = Mat()
-            Core.subtract(mat, bgModel, subtracted)
-            Core.multiply(subtracted, Scalar.all(strength.toDouble()), subtracted)
-            Core.add(mat, subtracted, mat, bgMask, CvType.CV_32F)
-            subtracted.release()
+            val bgToSubtract = Mat()
+            Core.multiply(bgModel, Scalar.all(strength.toDouble()), bgToSubtract)
+
+            val diff = Mat()
+            Core.subtract(mat, bgToSubtract, diff)
+            diff.copyTo(mat, bgMask)
+
+            bgToSubtract.release()
+            diff.release()
             bgMask.release()
+
             Core.max(mat, Scalar.all(0.0), mat)
             Core.min(mat, Scalar.all(255.0), mat)
         } catch (t: Throwable) {
@@ -3001,10 +2819,6 @@ object ImageStacker {
         }
     }
 
-    /**
-     * Percentile-based asymmetric histogram stretch (Sequator-equivalent).
-     * Maps [lowPct, highPct] percentiles to [0, 255] with sigmoid midtone boost.
-     */
     private fun percentileStretch(floatImage: Mat, lowPct: Double = 0.5, highPct: Double = 99.5) {
         val width = floatImage.cols()
         val height = floatImage.rows()
@@ -3042,7 +2856,7 @@ object ImageStacker {
         while (i < data.size) {
             for (c in 0..2) {
                 val v = data[i + c].coerceIn(0f, 255f)
-                var stretched = ((v - blackPoint) / range * 255.0).coerceIn(0.0, 255.0)
+                val stretched = ((v - blackPoint) / range * 255.0).coerceIn(0.0, 255.0)
                 val norm = stretched / 255.0
                 val boosted = 255.0 / (1.0 + Math.exp(-4.0 * (norm - 0.5)))
                 data[i + c] = (0.9 * stretched + 0.1 * boosted).toFloat()
@@ -3052,14 +2866,6 @@ object ImageStacker {
         floatImage.put(0, 0, data)
     }
 
-    /**
-     * Second-pass polynomial gradient removal on stacked image.
-     */
-    /**
-     * BAGIAN 11: Post-stack gradient removal using per-channel background model.
-     * strength: 0.0 = no removal, 1.0 = full removal.
-     * Default conservative (0.5) to avoid over-subtraction.
-     */
     private fun removeGradientPostStack(floatImage: Mat, strength: Float = 0.5f) {
         val bgModel = extractSkyBackgroundPerChannel(floatImage, sampleStep = 8)
         if (bgModel != null) {
@@ -3068,10 +2874,6 @@ object ImageStacker {
         }
     }
 
-    /**
-     * Background neutralization: subtract per-channel background offset
-     * so the average background is neutral gray (prevents color cast).
-     */
     private fun neutralizeBackgroundChannels(floatImage: Mat, strength: Float = 1.0f) {
         val width = floatImage.cols()
         val height = floatImage.rows()
@@ -3117,14 +2919,8 @@ object ImageStacker {
 
     // =====================================================================
     // DEBUG / DIAGNOSTIC PIPELINE
-    // Only active when called from debug builds or internal test harness.
     // =====================================================================
 
-    /**
-     * RAW_STACK_TEST: Minimal pipeline for diagnosing stacking issues.
-     * INPUT → decode → alignment → MEDIAN STACK → output.
-     * All enhancements/calibrations disabled.
-     */
     fun rawStackTest(
         context: Context,
         bitmaps: List<Bitmap>,
@@ -3133,13 +2929,15 @@ object ImageStacker {
         require(bitmaps.size >= 2) { "Butuh minimal 2 foto untuk raw stack test." }
         if (!BuildConfig.DEBUG) {
             Log.w(TAG, "rawStackTest called in release build — falling back to normal stack")
-            return stack(context, bitmaps, astroMode = true, lightenMode = false, medianMode = true,
+            return stack(
+                context, bitmaps, astroMode = true, lightenMode = false, medianMode = true,
                 upscale2x = false, sharpenStrength = 0f, vignetteCorrection = false, vignetteStrength = 0f,
                 lightPollutionReduction = false, lprStrength = 0f, skyBrightness = 0f,
                 kappa = 2.0, kappaPasses = 1, exposureNormalize = false, removeHotPixels = false,
                 enhanceStarColor = false, starColorStrength = 0f, freezeGround = false,
                 horizonFraction = 0.5f, autoSkyMask = false, saveTiff = false, autoBrightness = false,
-                mergePixels = false, hdr = false, onProgress = onProgress)
+                mergePixels = false, hdr = false, onProgress = onProgress,
+            )
         }
         ensureIccLoaded(context)
 
@@ -3149,9 +2947,8 @@ object ImageStacker {
         var alignedReference: Mat? = null
 
         try {
-            // STEP 1: Decode only — no dark, no flat, no hot pixel removal
             bitmaps.forEach { bmp ->
-                var mat = Mat()
+                val mat = Mat()
                 Utils.bitmapToMat(bmp, mat)
                 Imgproc.cvtColor(mat, mat, Imgproc.COLOR_RGBA2BGR)
                 frameMats.add(mat)
@@ -3161,7 +2958,6 @@ object ImageStacker {
             }
             Log.i(TAG, "RAW_STACK_TEST: ${frameMats.size} frames decoded.")
 
-            // STEP 2: Reference selection — pick frame with most stars
             val refIndex = pickReferenceIndex(grays, astroMode = true, excluded = emptySet(), trailScores = null)
             val reference = frameMats[refIndex]
             val referenceGray = grays[refIndex]
@@ -3169,17 +2965,17 @@ object ImageStacker {
             alignedReference = reference
             Log.i(TAG, "RAW_STACK_TEST: Reference frame #$refIndex selected.")
 
-            // STEP 3: Alignment — star-based only, no ECC fallback
             val eccCriteria = TermCriteria(TermCriteria.COUNT + TermCriteria.EPS, 60, 1e-4)
             var usedFrames = 1
             var totalStarsDetected = 0
-            var totalInliers = 0
             var totalRejected = 0
 
             for (i in frameMats.indices) {
                 if (i == refIndex) continue
-                onProgress(0.1f + 0.6f * usedFrames / (frameMats.size - 1),
-                    "Aligning frame ${usedFrames + 1}/${frameMats.size} (raw test)...")
+                onProgress(
+                    0.1f + 0.6f * usedFrames / (frameMats.size - 1),
+                    "Aligning frame ${usedFrames + 1}/${frameMats.size} (raw test)...",
+                )
 
                 val grayRef = sameSizeAsReference(referenceGray, grays[i])
                 val skyWarp = starWarp(referenceGray, grayRef)
@@ -3188,8 +2984,10 @@ object ImageStacker {
 
                 if (skyWarp != null) {
                     val outSky = Mat()
-                    Imgproc.warpAffine(frameMats[i], outSky, skyWarp, reference.size(),
-                        Imgproc.INTER_LINEAR + Imgproc.WARP_INVERSE_MAP)
+                    Imgproc.warpAffine(
+                        frameMats[i], outSky, skyWarp, reference.size(),
+                        Imgproc.INTER_LINEAR + Imgproc.WARP_INVERSE_MAP,
+                    )
                     skyWarp.release()
                     val outFloat = Mat()
                     outSky.convertTo(outFloat, CvType.CV_32FC3)
@@ -3197,7 +2995,6 @@ object ImageStacker {
                     aligned.add(outFloat)
                     usedFrames++
 
-                    // Log alignment metrics
                     val refStars = findStarBlobs(referenceGray)
                     val movStars = findStarBlobs(grays[i])
                     totalStarsDetected += refStars.size + movStars.size
@@ -3215,11 +3012,9 @@ object ImageStacker {
             Log.i(TAG, "RAW_STACK_TEST: $usedFrames frames aligned, $totalRejected rejected.")
             Log.i(TAG, "RAW_STACK_TEST: Total stars detected: $totalStarsDetected")
 
-            // STEP 4: Median stack — no kappa-sigma, no exposure normalization
-            onProgress(0.75f, "Median stacking ${usedFrames} frames (raw test)...")
+            onProgress(0.75f, "Median stacking $usedFrames frames (raw test)...")
             val stacked = medianStack(aligned, DoubleArray(aligned.size) { 1.0 })
 
-            // STEP 5: Output — no post-processing, no enhancement
             onProgress(0.95f, "Saving raw stack result...")
             val outBitmap = Bitmap.createBitmap(stacked.cols(), stacked.rows(), Bitmap.Config.ARGB_8888)
             val out8 = Mat()
@@ -3237,10 +3032,6 @@ object ImageStacker {
         }
     }
 
-    /**
-     * Detailed alignment diagnostics for a single frame pair.
-     * Logs: star count, inlier ratio, transform matrix, residual, elongation.
-     */
     fun diagnoseAlignment(
         reference: Mat,
         moving: Mat,
@@ -3263,34 +3054,49 @@ object ImageStacker {
         val refRoundCount = refStars.count { it.elongation <= ROUND_STAR_ELONG_MAX }
         val movRoundCount = movStars.count { it.elongation <= ROUND_STAR_ELONG_MAX }
 
-        // Try star-based alignment
         val warp = starWarp(reference, moving)
         val warpValid = warp != null && !warp.empty()
 
-        var tx = 0.0; var ty = 0.0; var rotation = 0.0; var scale = 1.0
-        var residual = 0.0; var inlierCount = 0; var matchCount = 0
+        var tx = 0.0
+        var ty = 0.0
+        var rotation = 0.0
+        var scale = 1.0
+        var residual = 0.0
+        var inlierCount = 0
+        var matchCount = 0
         var inlierRatio = 0.0
 
         if (warpValid) {
             val ws = warpStats(warp!!)
-            tx = ws.tx; ty = ws.ty; rotation = ws.rotationDeg; scale = ws.scale
+            tx = ws.tx
+            ty = ws.ty
+            rotation = ws.rotationDeg
+            scale = ws.scale
 
-            // Count matches and inliers
-            val refAnchors = refStars.filter { it.elongation <= ROUND_STAR_ELONG_MAX }.ifEmpty { refStars }
-            val movAnchors = movStars.filter { it.elongation <= ROUND_STAR_ELONG_MAX }.ifEmpty { movStars }
+            val refAnchors = refStars.filter { it.elongation <= ROUND_STAR_ELONG_MAX }
+            val movAnchors = movStars.filter { it.elongation <= ROUND_STAR_ELONG_MAX }
 
             val pairRef = ArrayList<Point>()
             val pairMov = ArrayList<Point>()
             val used = BooleanArray(movAnchors.size)
 
             for (rs in refAnchors) {
-                var bestIdx = -1; var bestDist = MAX_STAR_MATCH_DIST
-                var secondIdx = -1; var secondDist = MAX_STAR_MATCH_DIST
+                var bestIdx = -1
+                var bestDist = MAX_STAR_MATCH_DIST
+                var secondIdx = -1
+                var secondDist = MAX_STAR_MATCH_DIST
                 for (j in movAnchors.indices) {
                     if (used[j]) continue
                     val d = hypot(rs.x - movAnchors[j].x, rs.y - movAnchors[j].y)
-                    if (d < bestDist) { secondIdx = bestIdx; secondDist = bestDist; bestDist = d; bestIdx = j }
-                    else if (d < secondDist) { secondIdx = j; secondDist = d }
+                    if (d < bestDist) {
+                        secondIdx = bestIdx
+                        secondDist = bestDist
+                        bestDist = d
+                        bestIdx = j
+                    } else if (d < secondDist) {
+                        secondIdx = j
+                        secondDist = d
+                    }
                 }
                 if (bestIdx >= 0 && (secondIdx < 0 || bestDist < secondDist * STAR_MATCH_RATIO)) {
                     used[bestIdx] = true
@@ -3309,7 +3115,9 @@ object ImageStacker {
                 inlierCount = inlierFlags.count { it.toInt() != 0 }
                 inlierRatio = if (matchCount > 0) inlierCount.toDouble() / matchCount else 0.0
                 residual = starAlignResidualPx(warp, pairRef, pairMov, inlierFlags) ?: 0.0
-                from.release(); to.release(); inliers.release()
+                from.release()
+                to.release()
+                inliers.release()
             }
             warp.release()
         }
@@ -3321,7 +3129,9 @@ object ImageStacker {
             else -> (inlierRatio * 0.6 + (1.0 - (residual / MAX_STAR_ALIGN_RESIDUAL_PX).coerceIn(0.0, 1.0)) * 0.4)
         }
 
-        Log.i(TAG, """
+        Log.i(
+            TAG,
+            """
             |FRAME $frameIndex ALIGNMENT DIAGNOSTIC
             |  refStars=${refStars.size} (round=$refRoundCount, avgElong=${"%.2f".format(avgRefElong)})
             |  movStars=${movStars.size} (round=$movRoundCount, avgElong=${"%.2f".format(avgMovElong)})
@@ -3331,7 +3141,8 @@ object ImageStacker {
             |  residual=${"%.3f".format(residual)}px
             |  confidence=${"%.3f".format(confidence)}
             |  warpValid=$warpValid
-        """.trimMargin())
+            """.trimMargin(),
+        )
 
         return AlignmentDiagnostic(
             frameIndex = frameIndex,
@@ -3374,10 +3185,6 @@ object ImageStacker {
         val warpValid: Boolean,
     )
 
-    /**
-     * Generate debug artifact images for visual inspection.
-     * Only call from debug builds — writes to app-internal storage.
-     */
     fun generateDebugArtifacts(
         context: Context,
         reference: Mat,
@@ -3419,10 +3226,8 @@ object ImageStacker {
             }
         }
 
-        // 1. Reference frame
         saveDebug(reference, "debug_01_reference")
 
-        // 2. Detected stars overlay on reference
         val refGray = Mat()
         Imgproc.cvtColor(reference, refGray, Imgproc.COLOR_BGR2GRAY)
         val refStars = findStarBlobs(refGray)
@@ -3435,7 +3240,6 @@ object ImageStacker {
         saveDebug(starOverlay, "debug_02_stars_reference")
         starOverlay.release()
 
-        // 3. Rejected stars overlay (stars with elongation > threshold)
         val rejectedOverlay = reference.clone()
         val rejectedStars = refStars.filter { it.elongation > ROUND_STAR_ELONG_MAX }
         for (star in rejectedStars) {
@@ -3444,7 +3248,6 @@ object ImageStacker {
         saveDebug(rejectedOverlay, "debug_02b_stars_rejected_reference")
         rejectedOverlay.release()
 
-        // 4. Aligned frames with star overlay
         for ((idx, frame) in alignedFrames) {
             val movGray = Mat()
             Imgproc.cvtColor(frame, movGray, Imgproc.COLOR_BGR2GRAY)
@@ -3459,32 +3262,26 @@ object ImageStacker {
             overlay.release()
         }
 
-        // 5. Median stack
         saveDebug(stackedMedian, "debug_04_median")
 
-        // 6. Kappa-sigma stack (if available)
         if (stackedKappaSigma != null) {
             saveDebug(stackedKappaSigma, "debug_05_kappa_sigma")
         }
 
-        // 7. Background model (per-channel R, G, B)
         if (backgroundModel != null) {
             saveDebugChannel(backgroundModel, 2, "debug_06_background_model_R")
             saveDebugChannel(backgroundModel, 1, "debug_07_background_model_G")
             saveDebugChannel(backgroundModel, 0, "debug_08_background_model_B")
         }
 
-        // 8. Background corrected image
         if (backgroundCorrected != null) {
             saveDebug(backgroundCorrected, "debug_09_background_corrected")
         }
 
-        // 9. Final image
         if (finalImage != null) {
             saveDebug(finalImage, "debug_10_final")
         }
 
         Log.i(TAG, "Debug artifacts generated in: ${debugDir.absolutePath}")
     }
-
 }
