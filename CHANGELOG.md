@@ -1,7 +1,8 @@
 ## Changelog
 
 
-## UI & State Architecture Refinement — `Theme.kt`, `MainActivity.kt`, `StackScreen.kt`, `SettingsScreen.kt`, and `StackViewModel.kt`
+## UI & State Architecture Refinement` 
+`Theme.kt`, `MainActivity.kt`, `StackScreen.kt`, `SettingsScreen.kt`, and `StackViewModel.kt`
 
 ### Summary
 Refined the Jetpack Compose UI layer, dark-theme color balance, touch ergonomics, visual hierarchy, and ViewModel state persistence/deduplication across the main stacking screen, settings screen, activity entry point, and theme configuration.
