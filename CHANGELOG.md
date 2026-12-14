@@ -1,14 +1,19 @@
 ## Changelog
 
+---
+
 ### Update (16/12/2026) 
 
 ### `StackWorker.kt`
 * **Progress Notification Cleanup:** Added a `finally` block calling `cancelProgressNotification()` so ongoing progress notifications (`NOTIFICATION_PROGRESS_ID`) are always dismissed when a job completes, fails, or is cancelled, and reset `foregroundActive = false`.
-* **Coroutine Progress Updates:** Replaced `setProgressAsync(data)` with `setProgress(data)` launched in the worker's coroutine scope to align progress reporting with coroutine cancellation.
-* **Cancellation Guard (`isStopped`):** Checked `!isStopped` before dispatching progress updates and refreshing the ongoing progress notification so work stops updating immediately after cancellation.
+* **Progress Reporting & Cancellation Guard (`isStopped`):** Kept `setProgressAsync(data)` inside the non-suspend `onProgress` callback while adding `!isStopped` guards before dispatching progress updates or refreshing the ongoing progress notification so updates stop immediately after cancellation.
+
+---
 
 ## UI & State Architecture Refinement` 
 `Theme.kt`, `MainActivity.kt`, `StackScreen.kt`, `SettingsScreen.kt`, and `StackViewModel.kt`
+
+---
 
 ### Summary
 Refined the Jetpack Compose UI layer, dark-theme color balance, touch ergonomics, visual hierarchy, and ViewModel state persistence/deduplication across the main stacking screen, settings screen, activity entry point, and theme configuration.
