@@ -44,7 +44,7 @@ enum class StackMode(val label: String, val description: String) {
 }
 
 enum class StackPreset(val label: String, val description: String) {
-    GENERAL("Umum / Makro", "Objek statis sehari-hari: serangga, teks, pemandangan."),
+    GENERAL("Umum / Makro", "Foto sehari-hari: stack bersih + 2x Lanczos upscale & detail halus agar tidak pecah saat di-zoom."),
     ASTRO("Astro (Bintang)", "Langit malam: align bintang bulat, kappa-sigma noise reject, auto brightness."),
     DEEP_SKY("Gelap (Deep-sky)", "Langit gelap: angkat objek samar, noise rejection lebih longgar untuk bintang redup, LPR kuat."),
     SEQUATOR("Sequator", "Lighten (Ensemble) + auto brightness + hot pixel clean — lebih aman dari bintik sensor."),
@@ -453,12 +453,12 @@ class StackViewModel(application: Application) : AndroidViewModel(application) {
             mode = StackMode.GENERAL,
             algorithm = StackAlgorithm.REAL,
             quality = StackQuality.HD,
-            upscale = false,
-            sharpenStrength = 0f,
+            upscale = true,
+            sharpenStrength = 0.25f,
             vignetteCorrection = true,
-            vignetteStrength = 0.4f,
-            lightPollutionReduction = true,
-            lprStrength = 0.5f,
+            vignetteStrength = 0.25f,
+            lightPollutionReduction = false,
+            lprStrength = 0f,
             skyBrightness = 0f,
             kappa = 2.0f,
             kappaPasses = 3,
