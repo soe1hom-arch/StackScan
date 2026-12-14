@@ -44,7 +44,6 @@ import com.stackscan.ui.StackQuality
 import com.stackscan.ui.StackUiState
 import kotlin.math.max
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
@@ -65,7 +64,6 @@ class StackWorker(
         val uris = uriStrings.map { Uri.parse(it) }
         val s = decodeSettings(inputData)
         val startedAt = System.currentTimeMillis()
-        val workerScope = this
 
         safeForeground(0f, "Menyiapkan gambar...")
         return try {
@@ -75,11 +73,7 @@ class StackWorker(
                 if (!isStopped && now - lastUpdate >= 250L) {
                     lastUpdate = now
                     val data = workDataOf(KEY_PROGRESS to fraction, KEY_PROGRESS_LABEL to label)
-                    workerScope.launch {
-                        if (!isStopped) {
-                            setProgress(data)
-                        }
-                    }
+                    setProgressAsync(data)
                     updateProgressNotification(fraction, label)
                 }
             }
