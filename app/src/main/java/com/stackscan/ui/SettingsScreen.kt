@@ -477,7 +477,7 @@ private fun CustomPresetRow(
         MaterialTheme.colorScheme.outlineVariant
     }
     val container = if (selected) {
-        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f)
+        MaterialTheme.colorScheme.primaryContainer
     } else {
         MaterialTheme.colorScheme.surface
     }
@@ -545,7 +545,7 @@ private fun PresetOption(
         MaterialTheme.colorScheme.outlineVariant
     }
     val container = if (selected) {
-        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+        MaterialTheme.colorScheme.primaryContainer
     } else {
         MaterialTheme.colorScheme.surface
     }
