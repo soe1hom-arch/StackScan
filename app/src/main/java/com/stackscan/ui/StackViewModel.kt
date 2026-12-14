@@ -28,6 +28,7 @@ import com.stackscan.processing.BitmapLoader
 import com.stackscan.processing.ImageStacker
 import com.stackscan.processing.OutputColorSpace
 import com.stackscan.work.StackWorker
+import java.util.UUID
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -36,7 +37,6 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.UUID
 
 enum class StackMode(val label: String, val description: String) {
     GENERAL("Umum / Makro", "Cocok untuk pemandangan, teks, serangga, objek diam."),
@@ -199,49 +199,47 @@ class StackViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         val p = prefs()
-        _ui.update { state ->
-            val preset = p.getString(KEY_PRESET, null)?.let { name ->
-                StackPreset.entries.firstOrNull { it.name == name }
-            } ?: if (p.getBoolean(KEY_AUTO_MODE_LEGACY, true)) {
-                StackPreset.GENERAL
-            } else {
-                StackPreset.MANUAL
-            }
-            var s = state.copy(
-                preset = preset,
-                customPresets = jsonToCustomPresets(p.getString(KEY_CUSTOM_PRESETS, null)),
-                history = jsonToHistory(p.getString(KEY_HISTORY, null)),
-                customPresetId = p.getString(KEY_CUSTOM_PRESET_ID, null),
-                mode = enumValue(KEY_MODE, StackMode.entries, StackMode.GENERAL),
-                algorithm = enumValue(KEY_ALGORITHM, StackAlgorithm.entries, StackAlgorithm.REAL),
-                quality = enumValue(KEY_QUALITY, StackQuality.entries, StackQuality.HD),
-                upscale = p.getBoolean(KEY_UPSCALE, true),
-                sharpenStrength = p.getFloat(KEY_SHARPEN, 0.6f),
-                vignetteCorrection = p.getBoolean(KEY_VIGNETTE, true),
-                vignetteStrength = p.getFloat(KEY_VIGNETTE_STR, 0.35f),
-                lightPollutionReduction = p.getBoolean(KEY_LPR, true),
-                lprStrength = p.getFloat(KEY_LPR_STR, 0.6f),
-                skyBrightness = p.getFloat(KEY_SKY, 0f),
-                saveTiff = p.getBoolean(KEY_TIFF, true),
-                autoBrightness = p.getBoolean(KEY_AUTO_BRIGHT, false),
-                mergePixels = p.getBoolean(KEY_MERGE, false),
-                hdr = p.getBoolean(KEY_HDR, false),
-                wbTemperatureK = p.getInt(KEY_WB_TEMP, 6500),
-                colorSpace = enumValue(KEY_COLOR_SPACE, OutputColorSpace.entries, OutputColorSpace.SRGB),
-                kappa = p.getFloat(KEY_KAPPA, 2.0f),
-                kappaPasses = p.getInt(KEY_KAPPA_PASSES, 3),
-                exposureNormalize = p.getBoolean(KEY_EXP_NORM, true),
-                removeHotPixels = p.getBoolean(KEY_HOT, true),
-                enhanceStarColor = p.getBoolean(KEY_STAR_COLOR, false),
-                starColorStrength = p.getFloat(KEY_STAR_COLOR_STR, 0.5f),
-                freezeGround = p.getBoolean(KEY_FREEZE, false),
-                horizonFraction = p.getFloat(KEY_HORIZON, 0.5f),
-                autoSkyMask = p.getBoolean(KEY_AUTO_SKY_MASK, true),
-                darkScene = p.getBoolean(KEY_DARK, false),
-            )
-            s = if (preset == StackPreset.MANUAL) restoreManual(s) else applyPreset(s, preset)
-            s
+        val preset = p.getString(KEY_PRESET, null)?.let { name ->
+            StackPreset.entries.firstOrNull { it.name == name }
+        } ?: if (p.getBoolean(KEY_AUTO_MODE_LEGACY, true)) {
+            StackPreset.GENERAL
+        } else {
+            StackPreset.MANUAL
         }
+        var s = StackUiState(
+            preset = preset,
+            customPresets = jsonToCustomPresets(p.getString(KEY_CUSTOM_PRESETS, null)),
+            history = jsonToHistory(p.getString(KEY_HISTORY, null)),
+            customPresetId = p.getString(KEY_CUSTOM_PRESET_ID, null),
+            mode = enumValue(KEY_MODE, StackMode.entries, StackMode.GENERAL),
+            algorithm = enumValue(KEY_ALGORITHM, StackAlgorithm.entries, StackAlgorithm.REAL),
+            quality = enumValue(KEY_QUALITY, StackQuality.entries, StackQuality.HD),
+            upscale = p.getBoolean(KEY_UPSCALE, true),
+            sharpenStrength = p.getFloat(KEY_SHARPEN, 0.6f),
+            vignetteCorrection = p.getBoolean(KEY_VIGNETTE, true),
+            vignetteStrength = p.getFloat(KEY_VIGNETTE_STR, 0.35f),
+            lightPollutionReduction = p.getBoolean(KEY_LPR, true),
+            lprStrength = p.getFloat(KEY_LPR_STR, 0.6f),
+            skyBrightness = p.getFloat(KEY_SKY, 0f),
+            saveTiff = p.getBoolean(KEY_TIFF, true),
+            autoBrightness = p.getBoolean(KEY_AUTO_BRIGHT, false),
+            mergePixels = p.getBoolean(KEY_MERGE, false),
+            hdr = p.getBoolean(KEY_HDR, false),
+            wbTemperatureK = p.getInt(KEY_WB_TEMP, 6500),
+            colorSpace = enumValue(KEY_COLOR_SPACE, OutputColorSpace.entries, OutputColorSpace.SRGB),
+            kappa = p.getFloat(KEY_KAPPA, 2.0f),
+            kappaPasses = p.getInt(KEY_KAPPA_PASSES, 3),
+            exposureNormalize = p.getBoolean(KEY_EXP_NORM, true),
+            removeHotPixels = p.getBoolean(KEY_HOT, true),
+            enhanceStarColor = p.getBoolean(KEY_STAR_COLOR, false),
+            starColorStrength = p.getFloat(KEY_STAR_COLOR_STR, 0.5f),
+            freezeGround = p.getBoolean(KEY_FREEZE, false),
+            horizonFraction = p.getFloat(KEY_HORIZON, 0.5f),
+            autoSkyMask = p.getBoolean(KEY_AUTO_SKY_MASK, true),
+            darkScene = p.getBoolean(KEY_DARK, false),
+        )
+        s = if (preset == StackPreset.MANUAL) restoreManual(s) else applyPreset(s, preset)
+        _ui.value = s
         observeWork(getApplication())
     }
 
@@ -285,7 +283,7 @@ class StackViewModel(application: Application) : AndroidViewModel(application) {
                     .put("mergePixels", c.mergePixels)
                     .put("hdr", c.hdr)
                     .put("wbTemperatureK", c.wbTemperatureK)
-                    .put("colorSpace", c.colorSpace.name)
+                    .put("colorSpace", c.colorSpace.name),
             )
         }
         return arr.toString()
@@ -347,7 +345,7 @@ class StackViewModel(application: Application) : AndroidViewModel(application) {
                     .put("sizeBytes", h.sizeBytes)
                     .put("processingMillis", h.processingMillis)
                     .put("algorithm", h.algorithm)
-                    .put("mode", h.mode)
+                    .put("mode", h.mode),
             )
         }
         return arr.toString()
@@ -577,11 +575,17 @@ class StackViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun updateState(block: (StackUiState) -> StackUiState) {
+        var snapshot: StackUiState? = null
         _ui.update { state ->
             val next = block(state)
-            persist(next)
+            snapshot = next
             next
         }
+        snapshot?.let(::persist)
+    }
+
+    fun reportFatalError(message: String) {
+        _ui.update { it.copy(error = message) }
     }
 
     fun onImagesPicked(context: Context, uris: List<Uri>) {
@@ -615,7 +619,7 @@ class StackViewModel(application: Application) : AndroidViewModel(application) {
             val combined = (state.darkFrameUris + supported).take(MAX_DARK_FRAMES)
             state.copy(
                 darkFrameUris = combined,
-                error = if (combined.size < 1) "Tidak ada foto gelap yang didukung." else null,
+                error = if (combined.isEmpty()) "Tidak ada foto gelap yang didukung." else null,
             )
         }
     }
@@ -628,7 +632,7 @@ class StackViewModel(application: Application) : AndroidViewModel(application) {
             val combined = (state.flatFrameUris + supported).take(MAX_FLAT_FRAMES)
             state.copy(
                 flatFrameUris = combined,
-                error = if (combined.size < 1) "Tidak ada foto flat yang didukung." else null,
+                error = if (combined.isEmpty()) "Tidak ada foto flat yang didukung." else null,
             )
         }
     }
@@ -835,6 +839,8 @@ class StackViewModel(application: Application) : AndroidViewModel(application) {
 
     fun dismissError() = _ui.update { it.copy(error = null) }
 
+    fun dismissWarning() = _ui.update { it.copy(warning = null) }
+
     fun clearHistory() = updateState { it.copy(history = emptyList()) }
 
     fun removeHistoryEntry(index: Int) = updateState { st ->
@@ -852,6 +858,7 @@ class StackViewModel(application: Application) : AndroidViewModel(application) {
                 resultUri = null,
                 tiffUri = null,
                 error = null,
+                warning = null,
             )
         }
         val app = context.applicationContext
@@ -865,7 +872,13 @@ class StackViewModel(application: Application) : AndroidViewModel(application) {
 
     fun cancelStacking(context: Context) {
         WorkManager.getInstance(context.applicationContext).cancelUniqueWork(StackWorker.UNIQUE_NAME)
-        _ui.update { it.copy(isProcessing = false, progressLabel = "Dibatalkan.") }
+        _ui.update {
+            it.copy(
+                isProcessing = false,
+                progressLabel = "",
+                warning = "Proses stacking dibatalkan.",
+            )
+        }
     }
 
     private var workObserver: Job? = null
@@ -891,10 +904,10 @@ class StackViewModel(application: Application) : AndroidViewModel(application) {
         val fraction = progressData.getFloat(StackWorker.KEY_PROGRESS, 0f)
         val label = progressData.getString(StackWorker.KEY_PROGRESS_LABEL)
         when (info.state) {
-            WorkInfo.State.ENQUEUED -> updateState {
+            WorkInfo.State.ENQUEUED -> _ui.update {
                 it.copy(isProcessing = true, progress = 0f, progressLabel = "Menunggu giliran...")
             }
-            WorkInfo.State.RUNNING -> updateState {
+            WorkInfo.State.RUNNING -> _ui.update {
                 it.copy(
                     isProcessing = true,
                     progress = fraction,
@@ -920,7 +933,8 @@ class StackViewModel(application: Application) : AndroidViewModel(application) {
                             algorithm = st.algorithm.label,
                             mode = st.mode.label,
                         )
-                        st.copy(history = (listOf(entry) + st.history).take(MAX_HISTORY))
+                        val deduped = st.history.filterNot { it.uri == uriStr }
+                        st.copy(history = (listOf(entry) + deduped).take(MAX_HISTORY))
                     } else {
                         st
                     }
@@ -943,11 +957,11 @@ class StackViewModel(application: Application) : AndroidViewModel(application) {
             WorkInfo.State.FAILED -> {
                 val err = info.outputData.getString(StackWorker.KEY_ERROR)
                     ?: "Terjadi kesalahan saat memproses."
-                updateState { it.copy(isProcessing = false, progressLabel = "", error = err) }
+                _ui.update { it.copy(isProcessing = false, progressLabel = "", error = err) }
                 workObserver?.cancel()
             }
             WorkInfo.State.CANCELLED -> {
-                updateState { it.copy(isProcessing = false, progressLabel = "Dibatalkan.") }
+                _ui.update { it.copy(isProcessing = false, progressLabel = "") }
                 workObserver?.cancel()
             }
             else -> Unit
@@ -956,15 +970,19 @@ class StackViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun isSupportedMime(context: Context, uri: Uri): Boolean {
         if (BitmapLoader.isRaw(uri)) return true
-        val mime = context.contentResolver.getType(uri)?.lowercase() ?: return false
+        val mime = try {
+            context.contentResolver.getType(uri)?.lowercase()
+        } catch (_: SecurityException) {
+            null
+        } ?: return false
         return mime in SUPPORTED_MIMES
     }
 
     companion object {
         private const val KEY_PRESET = "preset"
         private const val KEY_AUTO_MODE_LEGACY = "auto_mode"
-        private const val MAX_DARK_FRAMES = 12
-        private const val MAX_FLAT_FRAMES = 12
+        const val MAX_DARK_FRAMES = 12
+        const val MAX_FLAT_FRAMES = 12
         private const val KEY_MODE = "mode"
         private const val KEY_ALGORITHM = "algorithm"
         private const val KEY_QUALITY = "quality"
