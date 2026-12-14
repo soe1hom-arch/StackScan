@@ -42,9 +42,10 @@ import com.stackscan.ui.StackAlgorithm
 import com.stackscan.ui.StackMode
 import com.stackscan.ui.StackQuality
 import com.stackscan.ui.StackUiState
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlin.math.max
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Menjalankan stacking di latar belakang lewat WorkManager, lengkap dengan
@@ -64,16 +65,21 @@ class StackWorker(
         val uris = uriStrings.map { Uri.parse(it) }
         val s = decodeSettings(inputData)
         val startedAt = System.currentTimeMillis()
+        val workerScope = this
 
         safeForeground(0f, "Menyiapkan gambar...")
         return try {
             var lastUpdate = 0L
             val onProgress = { fraction: Float, label: String ->
                 val now = System.currentTimeMillis()
-                if (now - lastUpdate >= 250L) {
+                if (!isStopped && now - lastUpdate >= 250L) {
                     lastUpdate = now
                     val data = workDataOf(KEY_PROGRESS to fraction, KEY_PROGRESS_LABEL to label)
-                    setProgressAsync(data)
+                    workerScope.launch {
+                        if (!isStopped) {
+                            setProgress(data)
+                        }
+                    }
                     updateProgressNotification(fraction, label)
                 }
             }
@@ -224,6 +230,8 @@ class StackWorker(
             val output = workDataOf(KEY_ERROR to (e.message ?: "Terjadi kesalahan saat memproses."))
             postDoneNotification(false, output)
             Result.failure(output)
+        } finally {
+            cancelProgressNotification()
         }
     }
 
@@ -263,7 +271,7 @@ class StackWorker(
         try {
             setForeground(createForegroundInfo(progress, label))
             foregroundActive = true
-        } catch (t: Throwable) {
+        } catch (_: Throwable) {
             // OS/perangkat tidak mengizinkan FGS saat ini; progres tetap lewat setProgress.
         }
     }
@@ -271,9 +279,15 @@ class StackWorker(
     private fun updateProgressNotification(progress: Float, label: String) {
         // Perbarui notifikasi foreground yang sudah berjalan tanpa API setForegroundAsync
         // (yang bisa membuat worker gagal bila FGS tidak diizinkan di latar belakang).
-        if (!foregroundActive) return
+        if (!foregroundActive || isStopped) return
         applicationContext.getSystemService(NotificationManager::class.java)
             .notify(NOTIFICATION_PROGRESS_ID, buildNotification(progress, label))
+    }
+
+    private fun cancelProgressNotification() {
+        foregroundActive = false
+        applicationContext.getSystemService(NotificationManager::class.java)
+            .cancel(NOTIFICATION_PROGRESS_ID)
     }
 
     private fun createForegroundInfo(progress: Float, label: String): ForegroundInfo =
