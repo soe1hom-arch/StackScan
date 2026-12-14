@@ -1,5 +1,6 @@
 ## Changelog
 
+### Update (16/12/2026) 
 
 ## UI & State Architecture Refinement` 
 `Theme.kt`, `MainActivity.kt`, `StackScreen.kt`, `SettingsScreen.kt`, and `StackViewModel.kt`
