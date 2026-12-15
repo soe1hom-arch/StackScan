@@ -14,11 +14,14 @@
  * limitations under the License.
  */
 
-@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@file:OptIn(ExperimentalMaterial3Api::class)
 
 package com.stackscan.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -26,15 +29,16 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -42,7 +46,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -51,7 +54,6 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -59,10 +61,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.TabRowDefaults
@@ -81,8 +81,9 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.stackscan.R
@@ -92,10 +93,19 @@ private data class SettingInfo(val title: String, val description: String)
 
 private val LocalShowInfo = staticCompositionLocalOf<(SettingInfo) -> Unit> { {} }
 
-private enum class SettingsTab(val label: String) {
-    ALGORITHM("Algoritma"),
-    CORRECTION("Koreksi"),
-    OUTPUT("Output"),
+private enum class SettingsTab(val label: String, val emoji: String) {
+    ALGORITHM("Algoritma", "⚙️"),
+    CORRECTION("Koreksi", "🎨"),
+    OUTPUT("Output", "💾"),
+}
+
+private fun presetEmoji(preset: StackPreset): String = when (preset) {
+    StackPreset.GENERAL -> "📷"
+    StackPreset.ASTRO -> "🌌"
+    StackPreset.SEQUATOR -> "🌠"
+    StackPreset.DEEP_SKY -> "🔭"
+    StackPreset.MANUAL -> "🎛️"
+    else -> "⭐"
 }
 
 @Composable
@@ -191,111 +201,130 @@ fun SettingsScreen(
                     onSaveCustomPreset = onSaveCustomPreset,
                 )
 
-                if (manual) {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
-                    ) {
-                        TabRow(
-                            selectedTabIndex = tab.ordinal,
-                            containerColor = MaterialTheme.colorScheme.surface,
-                            contentColor = MaterialTheme.colorScheme.primary,
-                            indicator = { tabPositions ->
-                                if (tab.ordinal < tabPositions.size) {
-                                    TabRowDefaults.SecondaryIndicator(
-                                        modifier = Modifier.tabIndicatorOffset(tabPositions[tab.ordinal]),
-                                        height = 3.dp,
-                                        color = MaterialTheme.colorScheme.primary,
+                AnimatedVisibility(
+                    visible = manual,
+                    enter = fadeIn() + expandVertically(),
+                    exit = fadeOut() + shrinkVertically(),
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(
+                                1.dp,
+                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
+                            ),
+                        ) {
+                            TabRow(
+                                selectedTabIndex = tab.ordinal,
+                                containerColor = MaterialTheme.colorScheme.surface,
+                                contentColor = MaterialTheme.colorScheme.primary,
+                                indicator = { tabPositions ->
+                                    if (tab.ordinal < tabPositions.size) {
+                                        TabRowDefaults.SecondaryIndicator(
+                                            modifier = Modifier.tabIndicatorOffset(tabPositions[tab.ordinal]),
+                                            height = 3.dp,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
+                                },
+                                divider = {},
+                            ) {
+                                SettingsTab.entries.forEach { item ->
+                                    val selected = tab == item
+                                    Tab(
+                                        selected = selected,
+                                        onClick = { tab = item },
+                                        text = {
+                                            Text(
+                                                "${item.emoji} ${item.label}",
+                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                            )
+                                        },
                                     )
                                 }
-                            },
-                            divider = {},
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            SettingsTab.entries.forEach { item ->
-                                val selected = tab == item
-                                Tab(
-                                    selected = selected,
-                                    onClick = { tab = item },
-                                    text = {
-                                        Text(
-                                            item.label,
-                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                        )
-                                    },
+                            Text(
+                                "Konfigurasi ${tab.label.lowercase()}",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            TextButton(
+                                onClick = {
+                                    when (tab) {
+                                        SettingsTab.ALGORITHM -> onResetAlgorithm()
+                                        SettingsTab.CORRECTION -> onResetCorrection()
+                                        SettingsTab.OUTPUT -> onResetOutput()
+                                    }
+                                },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            ) {
+                                Text(
+                                    "↺ Reset tab ini",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
                                 )
                             }
                         }
-                    }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            "Konfigurasi ${tab.label.lowercase()}",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        TextButton(
-                            onClick = {
-                                when (tab) {
-                                    SettingsTab.ALGORITHM -> onResetAlgorithm()
-                                    SettingsTab.CORRECTION -> onResetCorrection()
-                                    SettingsTab.OUTPUT -> onResetOutput()
+                        Crossfade(targetState = tab, label = "settings-tab") { current ->
+                            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                                when (current) {
+                                    SettingsTab.ALGORITHM -> AlgorithmTab(
+                                        state = state,
+                                        onModeChange = onModeChange,
+                                        onAlgorithmChange = onAlgorithmChange,
+                                        onQualityChange = onQualityChange,
+                                        onKappaChange = onKappaChange,
+                                        onKappaPassesChange = onKappaPassesChange,
+                                        onExposureNormalizeChange = onExposureNormalizeChange,
+                                        onRemoveHotPixelsChange = onRemoveHotPixelsChange,
+                                    )
+
+                                    SettingsTab.CORRECTION -> CorrectionTab(
+                                        state = state,
+                                        onDarkSceneChange = onDarkSceneChange,
+                                        onEnhanceStarColorChange = onEnhanceStarColorChange,
+                                        onStarColorStrengthChange = onStarColorStrengthChange,
+                                        onFreezeGroundChange = onFreezeGroundChange,
+                                        onHorizonFractionChange = onHorizonFractionChange,
+                                        onAutoSkyMaskChange = onAutoSkyMaskChange,
+                                        onLprChange = onLprChange,
+                                        onLprStrengthChange = onLprStrengthChange,
+                                        onVignetteCorrectionChange = onVignetteCorrectionChange,
+                                        onVignetteStrengthChange = onVignetteStrengthChange,
+                                        onSkyBrightnessChange = onSkyBrightnessChange,
+                                        onWbTemperatureChange = onWbTemperatureChange,
+                                    )
+
+                                    SettingsTab.OUTPUT -> OutputTab(
+                                        state = state,
+                                        onSaveTiffChange = onSaveTiffChange,
+                                        onAutoBrightnessChange = onAutoBrightnessChange,
+                                        onMergePixelsChange = onMergePixelsChange,
+                                        onHdrChange = onHdrChange,
+                                        onUpscaleChange = onUpscaleChange,
+                                        onSharpenChange = onSharpenChange,
+                                        onColorSpaceChange = onColorSpaceChange,
+                                    )
                                 }
-                            },
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        ) {
-                            Text(
-                                "Reset tab ini",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold,
-                            )
+                            }
                         }
                     }
+                }
 
-                    when (tab) {
-                        SettingsTab.ALGORITHM -> AlgorithmTab(
-                            state = state,
-                            onModeChange = onModeChange,
-                            onAlgorithmChange = onAlgorithmChange,
-                            onQualityChange = onQualityChange,
-                            onKappaChange = onKappaChange,
-                            onKappaPassesChange = onKappaPassesChange,
-                            onExposureNormalizeChange = onExposureNormalizeChange,
-                            onRemoveHotPixelsChange = onRemoveHotPixelsChange,
-                        )
-
-                        SettingsTab.CORRECTION -> CorrectionTab(
-                            state = state,
-                            onDarkSceneChange = onDarkSceneChange,
-                            onEnhanceStarColorChange = onEnhanceStarColorChange,
-                            onStarColorStrengthChange = onStarColorStrengthChange,
-                            onFreezeGroundChange = onFreezeGroundChange,
-                            onHorizonFractionChange = onHorizonFractionChange,
-                            onAutoSkyMaskChange = onAutoSkyMaskChange,
-                            onLprChange = onLprChange,
-                            onLprStrengthChange = onLprStrengthChange,
-                            onVignetteCorrectionChange = onVignetteCorrectionChange,
-                            onVignetteStrengthChange = onVignetteStrengthChange,
-                            onSkyBrightnessChange = onSkyBrightnessChange,
-                            onWbTemperatureChange = onWbTemperatureChange,
-                        )
-
-                        SettingsTab.OUTPUT -> OutputTab(
-                            state = state,
-                            onSaveTiffChange = onSaveTiffChange,
-                            onAutoBrightnessChange = onAutoBrightnessChange,
-                            onMergePixelsChange = onMergePixelsChange,
-                            onHdrChange = onHdrChange,
-                            onUpscaleChange = onUpscaleChange,
-                            onSharpenChange = onSharpenChange,
-                            onColorSpaceChange = onColorSpaceChange,
-                        )
-                    }
-                } else {
+                AnimatedVisibility(
+                    visible = !manual,
+                    enter = fadeIn() + expandVertically(),
+                    exit = fadeOut() + shrinkVertically(),
+                ) {
                     PresetSummaryCard(preset = state.preset, state = state)
                 }
 
@@ -345,35 +374,42 @@ private fun PresetSelectorCard(
 
     SectionCard(
         title = "Mode Pengaturan",
+        emoji = "🎚️",
         description = "Pilih preset siap pakai atau masuk ke Mode Manual untuk mengatur detail sendiri.",
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.height(IntrinsicSize.Min),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
                 PresetOption(
                     preset = StackPreset.GENERAL,
                     selected = preset == StackPreset.GENERAL,
                     onSelect = { onPresetChange(StackPreset.GENERAL) },
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
                 )
                 PresetOption(
                     preset = StackPreset.ASTRO,
                     selected = preset == StackPreset.ASTRO,
                     onSelect = { onPresetChange(StackPreset.ASTRO) },
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
                 )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.height(IntrinsicSize.Min),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
                 PresetOption(
                     preset = StackPreset.SEQUATOR,
                     selected = preset == StackPreset.SEQUATOR,
                     onSelect = { onPresetChange(StackPreset.SEQUATOR) },
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
                 )
                 PresetOption(
                     preset = StackPreset.DEEP_SKY,
                     selected = preset == StackPreset.DEEP_SKY,
                     onSelect = { onPresetChange(StackPreset.DEEP_SKY) },
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
                 )
             }
             PresetOption(
@@ -470,32 +506,34 @@ private fun CustomPresetRow(
     onSelect: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    val borderWidth = if (selected) 1.5.dp else 1.dp
-    val borderColor = if (selected) {
-        MaterialTheme.colorScheme.primary
-    } else {
-        MaterialTheme.colorScheme.outlineVariant
-    }
-    val container = if (selected) {
-        MaterialTheme.colorScheme.primaryContainer
-    } else {
-        MaterialTheme.colorScheme.surface
-    }
+    val borderColor by animateColorAsState(
+        if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+        label = "custom-border",
+    )
+    val container by animateColorAsState(
+        if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+        label = "custom-container",
+    )
+    val haptic = LocalHapticFeedback.current
 
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onSelect),
+            .clickable {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onSelect()
+            },
         shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = container),
-        border = BorderStroke(borderWidth, borderColor),
+        border = BorderStroke(if (selected) 1.5.dp else 1.dp, borderColor),
     ) {
         Row(
-            modifier = Modifier.padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+            modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            EmojiBadge("⭐", selected)
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -538,31 +576,33 @@ private fun PresetOption(
     onSelect: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val borderWidth = if (selected) 1.5.dp else 1.dp
-    val borderColor = if (selected) {
-        MaterialTheme.colorScheme.primary
-    } else {
-        MaterialTheme.colorScheme.outlineVariant
-    }
-    val container = if (selected) {
-        MaterialTheme.colorScheme.primaryContainer
-    } else {
-        MaterialTheme.colorScheme.surface
-    }
+    val borderColor by animateColorAsState(
+        if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+        label = "preset-border",
+    )
+    val container by animateColorAsState(
+        if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+        label = "preset-container",
+    )
+    val haptic = LocalHapticFeedback.current
 
     Card(
         modifier = modifier
             .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onSelect),
+            .clickable {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onSelect()
+            },
         shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = container),
-        border = BorderStroke(borderWidth, borderColor),
+        border = BorderStroke(if (selected) 1.5.dp else 1.dp, borderColor),
     ) {
         Row(
             modifier = Modifier.padding(12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            EmojiBadge(presetEmoji(preset), selected)
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(3.dp),
@@ -591,6 +631,27 @@ private fun PresetOption(
 }
 
 @Composable
+private fun EmojiBadge(emoji: String, highlighted: Boolean = false) {
+    val bg by animateColorAsState(
+        if (highlighted) {
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
+        } else {
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
+        },
+        label = "badge-bg",
+    )
+    Box(
+        modifier = Modifier
+            .size(34.dp)
+            .clip(CircleShape)
+            .background(bg),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(emoji, style = MaterialTheme.typography.titleMedium)
+    }
+}
+
+@Composable
 private fun PresetSummaryCard(preset: StackPreset, state: StackUiState) {
     val customName = if (preset == StackPreset.CUSTOM) {
         state.customPresets.firstOrNull { it.id == state.customPresetId }?.name
@@ -600,22 +661,34 @@ private fun PresetSummaryCard(preset: StackPreset, state: StackUiState) {
 
     SectionCard(
         title = if (customName != null) "Preset Kustom aktif: $customName" else "Ringkasan Preset ${preset.label}",
+        emoji = presetEmoji(preset),
         description = "Parameter aktif yang akan dipakai saat proses stacking berjalan.",
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(
+            modifier = Modifier.animateContentSize(),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
             SummaryItemRow("Mode & Algoritma", "${state.mode.label} · ${state.algorithm.label}")
-            SummaryItemRow("Kualitas & Ketajaman", "${state.quality.label} · ${(state.sharpenStrength * 100).toInt()}%")
+            SectionDivider()
+            SummaryItemRow(
+                "Kualitas & Ketajaman",
+                "${state.quality.label} · ${(state.sharpenStrength * 100).toInt()}%",
+            )
+            SectionDivider()
             SummaryItemRow(
                 "Koreksi",
                 "LPR ${(state.lprStrength * 100).toInt()}% · Vignette ${(state.vignetteStrength * 100).toInt()}% · Langit ${(state.skyBrightness * 100).toInt()}%",
             )
+            SectionDivider()
             SummaryItemRow(
                 "Detail Sensor & Bintang",
                 "Hot pixels ${if (state.removeHotPixels) "Aktif" else "Mati"} · Warna bintang ${if (state.enhanceStarColor) "Aktif" else "Mati"}",
             )
             if (state.darkScene) {
+                SectionDivider()
                 SummaryItemRow("Mode Gelap", "Aktif")
             }
+            SectionDivider()
             SummaryItemRow("Output Master TIFF 16-bit", if (state.saveTiff) "Aktif" else "Mati")
         }
     }
@@ -658,6 +731,7 @@ private fun AlgorithmTab(
 ) {
     SectionCard(
         title = "Algoritma & Mode",
+        emoji = "⚙️",
         description = "Cara frame disejajarkan, disaring outlier, dan digabungkan.",
     ) {
         SettingChips(
@@ -779,6 +853,7 @@ private fun CorrectionTab(
 ) {
     SectionCard(
         title = "Mode Gelap (Deep-sky)",
+        emoji = "🌑",
         description = "Satu tombol untuk scene langit gelap gulita penuh noise.",
     ) {
         SettingToggle(
@@ -797,6 +872,7 @@ private fun CorrectionTab(
 
     SectionCard(
         title = "White Balance",
+        emoji = "🌡️",
         description = "Keseimbangan warna hasil akhir — default 6500 K (netral).",
     ) {
         SettingSlider(
@@ -819,6 +895,7 @@ private fun CorrectionTab(
 
     SectionCard(
         title = "Koreksi Gambar",
+        emoji = "✨",
         description = "Perbaikan tampilan dan pemisahan langit/tanah setelah penggabungan.",
     ) {
         SettingToggle(
@@ -927,7 +1004,7 @@ private fun CorrectionTab(
         SubControlIndent(visible = state.vignetteCorrection) {
             SettingSlider(
                 title = "Kekuatan vignette",
-                note = "35% biasanya cukup untuk hasil merata.",
+                note = "35% biasanya cukup.",
                 value = state.vignetteStrength,
                 valueRange = 0.05f..1f,
                 valueText = "${(state.vignetteStrength * 100).toInt()}%",
@@ -968,7 +1045,8 @@ private fun OutputTab(
 ) {
     SectionCard(
         title = "Output & Simpan",
-        description = "Format file, resolusi akhir, dan pemrosesan tone/detail.",
+        emoji = "💾",
+        description = "Format hasil akhir yang disimpan ke galeri.",
     ) {
         SettingToggle(
             title = "Simpan master TIFF 16-bit",
@@ -1053,11 +1131,12 @@ private fun OutputTab(
 
     SectionCard(
         title = "Ruang Warna",
+        emoji = "🎨",
         description = "Gamut warna hasil akhir (JPEG & TIFF).",
     ) {
         SettingChips(
             title = "Ruang warna",
-            note = "sRGB = standar universal; Adobe RGB = cetak; Display P3 = gamut luas modern.",
+            note = "sRGB = standar universal; Adobe RGB = gamut lebih luas untuk cetak; Display P3 = gamut luas modern.",
             options = OutputColorSpace.entries.toList(),
             selected = state.colorSpace,
             label = { it.label },
@@ -1072,6 +1151,37 @@ private fun OutputTab(
 }
 
 @Composable
+private fun SubControlIndent(
+    visible: Boolean,
+    content: @Composable () -> Unit,
+) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn() + expandVertically(),
+        exit = fadeOut() + shrinkVertically(),
+    ) {
+        Row(
+            modifier = Modifier
+                .padding(top = 10.dp)
+                .height(IntrinsicSize.Min),
+        ) {
+            Box(
+                modifier = Modifier
+                    .padding(start = 4.dp)
+                    .width(2.dp)
+                    .fillMaxHeight()
+                    .background(
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+                        RoundedCornerShape(1.dp),
+                    ),
+            )
+            Spacer(Modifier.width(12.dp))
+            Box(modifier = Modifier.weight(1f)) { content() }
+        }
+    }
+}
+
+@Composable
 private fun <T> SettingChips(
     title: String,
     note: String,
@@ -1081,52 +1191,29 @@ private fun <T> SettingChips(
     onSelect: (T) -> Unit,
     info: SettingInfo? = null,
 ) {
-    val chipColors = FilterChipDefaults.filterChipColors(
-        containerColor = MaterialTheme.colorScheme.surface,
-        labelColor = MaterialTheme.colorScheme.onSurface,
-        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-    )
-    val chipBorder = FilterChipDefaults.filterChipBorder(
-        enabled = true,
-        selected = false,
-        borderColor = MaterialTheme.colorScheme.outlineVariant,
-        selectedBorderColor = MaterialTheme.colorScheme.primary,
-        borderWidth = 1.dp,
-        selectedBorderWidth = 1.5.dp,
-    )
-
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+    val haptic = LocalHapticFeedback.current
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 title,
                 style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.weight(1f, fill = false),
+                fontWeight = FontWeight.Medium,
             )
             InfoButton(info)
         }
-        FlowRow(
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             options.forEach { item ->
-                val isSelected = selected == item
                 FilterChip(
-                    selected = isSelected,
-                    onClick = { onSelect(item) },
-                    label = {
-                        Text(
-                            label(item),
-                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                        )
+                    selected = selected == item,
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSelect(item)
                     },
-                    colors = chipColors,
-                    border = chipBorder,
-                    shape = RoundedCornerShape(10.dp),
+                    label = { Text(label(item)) },
+                    shape = RoundedCornerShape(12.dp),
                 )
             }
         }
@@ -1143,49 +1230,28 @@ private fun SettingToggle(
     info: SettingInfo? = null,
     enabled: Boolean = true,
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .toggleable(
-                value = checked,
-                enabled = enabled,
-                role = Role.Switch,
-                onValueChange = onCheckedChange,
+    val haptic = LocalHapticFeedback.current
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                title,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Medium,
+                color = if (enabled) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f)
+                },
             )
-            .padding(vertical = 2.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Row(
-                modifier = Modifier.weight(1f),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    title,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (enabled) {
-                        MaterialTheme.colorScheme.onSurface
-                    } else {
-                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.42f)
-                    },
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                InfoButton(info)
-            }
-            Spacer(Modifier.width(12.dp))
+            InfoButton(info)
+            Spacer(Modifier.weight(1f))
             Switch(
                 checked = checked,
-                onCheckedChange = null,
+                onCheckedChange = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onCheckedChange(it)
+                },
                 enabled = enabled,
-                colors = SwitchDefaults.colors(
-                    checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
-                    checkedTrackColor = MaterialTheme.colorScheme.primary,
-                ),
             )
         }
         SettingNote(note, dimmed = !enabled)
@@ -1202,84 +1268,30 @@ private fun SettingSlider(
     onValueChange: (Float) -> Unit,
     info: SettingInfo? = null,
 ) {
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Row(
-                modifier = Modifier.weight(1f),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    title,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                InfoButton(info)
-            }
-            Spacer(Modifier.width(8.dp))
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                title,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Medium,
+            )
+            InfoButton(info)
+            Spacer(Modifier.weight(1f))
             Surface(
                 shape = RoundedCornerShape(8.dp),
                 color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
             ) {
                 Text(
                     valueText,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                 )
             }
         }
-        Slider(
-            value = value,
-            onValueChange = onValueChange,
-            valueRange = valueRange,
-            colors = SliderDefaults.colors(
-                thumbColor = MaterialTheme.colorScheme.primary,
-                activeTrackColor = MaterialTheme.colorScheme.primary,
-                inactiveTrackColor = MaterialTheme.colorScheme.outlineVariant,
-            ),
-        )
+        Slider(value = value, onValueChange = onValueChange, valueRange = valueRange)
         SettingNote(note)
-    }
-}
-
-@Composable
-private fun SubControlIndent(
-    visible: Boolean,
-    content: @Composable ColumnScope.() -> Unit,
-) {
-    AnimatedVisibility(
-        visible = visible,
-        enter = fadeIn() + expandVertically(),
-        exit = fadeOut() + shrinkVertically(),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 4.dp, bottom = 2.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .width(3.dp)
-                    .height(104.dp)
-                    .background(
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
-                        RoundedCornerShape(2.dp),
-                    ),
-            )
-            Spacer(Modifier.width(12.dp))
-            Column(
-                modifier = Modifier.weight(1f),
-                content = content,
-            )
-        }
     }
 }
 
@@ -1287,18 +1299,14 @@ private fun SubControlIndent(
 private fun InfoButton(info: SettingInfo?) {
     if (info == null) return
     val onInfo = LocalShowInfo.current
-    Box(
-        modifier = Modifier
-            .padding(start = 2.dp)
-            .size(36.dp)
-            .clip(CircleShape)
-            .clickable { onInfo(info) },
-        contentAlignment = Alignment.Center,
+    IconButton(
+        onClick = { onInfo(info) },
+        modifier = Modifier.size(28.dp),
     ) {
         Icon(
             painterResource(R.drawable.ic_info),
             contentDescription = "Info ${info.title}",
-            modifier = Modifier.size(18.dp),
+            modifier = Modifier.size(16.dp),
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
@@ -1319,37 +1327,46 @@ private fun SettingNote(note: String, dimmed: Boolean = false) {
 
 @Composable
 private fun SectionDivider() {
-    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+    HorizontalDivider(
+        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+        modifier = Modifier.padding(vertical = 2.dp),
+    )
 }
 
 @Composable
 private fun SectionCard(
     title: String,
+    emoji: String? = null,
     description: String = "",
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .animateContentSize(),
         shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant,
-        ),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f)),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .width(4.dp)
-                        .height(18.dp)
-                        .background(
-                            MaterialTheme.colorScheme.primary,
-                            RoundedCornerShape(2.dp),
-                        ),
-                )
+                if (emoji != null) {
+                    EmojiBadge(emoji, highlighted = true)
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .width(4.dp)
+                            .height(18.dp)
+                            .background(
+                                MaterialTheme.colorScheme.primary,
+                                RoundedCornerShape(2.dp),
+                            ),
+                    )
+                }
                 Spacer(Modifier.width(10.dp))
                 Text(
                     title,
