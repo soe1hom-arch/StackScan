@@ -20,7 +20,6 @@ package com.stackscan.ui
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -28,6 +27,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -164,10 +164,13 @@ private fun Modifier.glass(shape: Shape, fill: Brush): Modifier =
 @Composable
 private fun PremiumIcon(emoji: String, highlighted: Boolean = false, size: Int = 36) {
     val cs = MaterialTheme.colorScheme
-    val ringAlpha by animateColorAsState(
-        if (highlighted) GoldLight else cs.outlineVariant,
-        label = "icon-ring",
-    )
+    val ring = if (highlighted) {
+        Brush.linearGradient(listOf(GoldLight, GoldDark))
+    } else {
+        Brush.linearGradient(
+            listOf(cs.outlineVariant.copy(alpha = 0.8f), cs.outlineVariant.copy(alpha = 0.3f)),
+        )
+    }
     Box(
         modifier = Modifier
             .size(size.dp)
@@ -181,35 +184,9 @@ private fun PremiumIcon(emoji: String, highlighted: Boolean = false, size: Int =
                 ),
                 CircleShape,
             )
-            .background(Color.Transparent, CircleShape)
-            .then(
-                Modifier.padding(0.dp)
-            ),
+            .border(1.dp, ring, CircleShape),
         contentAlignment = Alignment.Center,
     ) {
-        Box(
-            modifier = Modifier
-                .size(size.dp)
-                .background(
-                    Brush.sweepGradient(listOf(ringAlpha.copy(alpha = 0.0f), ringAlpha.copy(alpha = 0.0f))),
-                    CircleShape,
-                ),
-        )
-        Surface(
-            modifier = Modifier.size(size.dp),
-            shape = CircleShape,
-            color = Color.Transparent,
-            border = BorderStroke(
-                1.dp,
-                if (highlighted) {
-                    Brush.linearGradient(listOf(GoldLight, GoldDark))
-                } else {
-                    Brush.linearGradient(
-                        listOf(cs.outlineVariant.copy(alpha = 0.8f), cs.outlineVariant.copy(alpha = 0.3f)),
-                    )
-                },
-            ),
-        ) {}
         Text(emoji, style = MaterialTheme.typography.titleMedium)
     }
 }
@@ -623,7 +600,8 @@ private fun PresetSelectorCard(
         )
     }
 
-    pendingDelete?.let { target ->
+    val deleteTarget = pendingDelete
+    if (deleteTarget != null) {
         AlertDialog(
             onDismissRequest = { pendingDelete = null },
             shape = RoundedCornerShape(24.dp),
@@ -636,7 +614,7 @@ private fun PresetSelectorCard(
             },
             text = {
                 Text(
-                    "Preset "${target.name}" akan dihapus permanen.",
+                    text = "Preset ${deleteTarget.name} akan dihapus permanen.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -644,7 +622,7 @@ private fun PresetSelectorCard(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        onDeleteCustomPreset(target.id)
+                        onDeleteCustomPreset(deleteTarget.id)
                         pendingDelete = null
                     },
                 ) {
