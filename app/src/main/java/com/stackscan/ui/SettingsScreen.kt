@@ -90,8 +90,10 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import com.stackscan.R
 import com.stackscan.processing.OutputColorSpace
 
@@ -263,6 +265,8 @@ fun SettingsScreen(
                             Text(
                                 "Preset, algoritma, koreksi & output",
                                 style = MaterialTheme.typography.labelMedium,
+                                fontStyle = FontStyle.Italic,
+                                fontWeight = FontWeight.Light,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
@@ -352,6 +356,8 @@ fun SettingsScreen(
                                 Text(
                                     "Konfigurasi ${tab.label.lowercase()}",
                                     style = MaterialTheme.typography.labelLarge,
+                                    fontStyle = FontStyle.Italic,
+                                    fontWeight = FontWeight.Light,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                                 TextButton(
@@ -433,29 +439,78 @@ fun SettingsScreen(
     }
 
     infoDialog?.let { info ->
-        AlertDialog(
-            onDismissRequest = { infoDialog = null },
-            shape = RoundedCornerShape(24.dp),
-            confirmButton = {
-                TextButton(onClick = { infoDialog = null }) {
-                    Text("Mengerti", fontWeight = FontWeight.SemiBold)
+        InfoDialog(info = info, onDismiss = { infoDialog = null })
+    }
+}
+
+// ───────────────────────── Info dialog ─────────────────────────
+
+@Composable
+private fun InfoDialog(info: SettingInfo, onDismiss: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(26.dp)
+    val fill = Brush.linearGradient(
+        listOf(
+            cs.primary.copy(alpha = 0.22f),
+            cs.surface.copy(alpha = 0.97f),
+            cs.tertiary.copy(alpha = 0.14f),
+        ),
+    )
+
+    Dialog(onDismissRequest = onDismiss) {
+        Card(
+            shape = shape,
+            colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+            border = glassBorder(selected = true),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .glass(shape, fill)
+                    .padding(22.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    PremiumIcon("💡", highlighted = true, size = 40)
+                    Text(
+                        info.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f),
+                    )
                 }
-            },
-            title = {
-                Text(
-                    info.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                )
-            },
-            text = {
+
+                HorizontalDivider(color = GoldLight.copy(alpha = 0.5f))
+
                 Text(
                     info.description,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontStyle = FontStyle.Italic,
+                    fontWeight = FontWeight.Light,
+                    color = cs.onSurface.copy(alpha = 0.85f),
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
                 )
-            },
-        )
+
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.End)
+                        .clip(RoundedCornerShape(50))
+                        .background(Brush.linearGradient(listOf(GoldLight, GoldDark)))
+                        .clickable(onClick = onDismiss)
+                        .padding(horizontal = 22.dp, vertical = 10.dp),
+                ) {
+                    Text(
+                        "Mengerti",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFF3A2A00),
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -573,6 +628,8 @@ private fun PresetSelectorCard(
                     Text(
                         "Beri nama untuk kombinasi setelan yang sedang aktif agar mudah dipakai ulang.",
                         style = MaterialTheme.typography.bodySmall,
+                        fontStyle = FontStyle.Italic,
+                        fontWeight = FontWeight.Light,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     OutlinedTextField(
@@ -616,6 +673,8 @@ private fun PresetSelectorCard(
                 Text(
                     text = "Preset ${deleteTarget.name} akan dihapus permanen.",
                     style = MaterialTheme.typography.bodyMedium,
+                    fontStyle = FontStyle.Italic,
+                    fontWeight = FontWeight.Light,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             },
@@ -683,6 +742,8 @@ private fun CustomPresetRow(
                 Text(
                     "${custom.mode.label} · ${custom.algorithm.label} · ${custom.quality.label}",
                     style = MaterialTheme.typography.bodySmall,
+                    fontStyle = FontStyle.Italic,
+                    fontWeight = FontWeight.Light,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -748,6 +809,8 @@ private fun PresetOption(
                 Text(
                     preset.description,
                     style = MaterialTheme.typography.bodySmall,
+                    fontStyle = FontStyle.Italic,
+                    fontWeight = FontWeight.Light,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -816,6 +879,8 @@ private fun SummaryItemRow(label: String, value: String) {
         Text(
             label,
             style = MaterialTheme.typography.bodySmall,
+            fontStyle = FontStyle.Italic,
+            fontWeight = FontWeight.Light,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.weight(0.42f),
         )
@@ -1458,6 +1523,8 @@ private fun SettingNote(note: String, dimmed: Boolean = false) {
     Text(
         note,
         style = MaterialTheme.typography.bodySmall,
+        fontStyle = FontStyle.Italic,
+        fontWeight = FontWeight.Light,
         color = if (dimmed) {
             MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
         } else {
@@ -1538,6 +1605,8 @@ private fun SectionCard(
                     Text(
                         description,
                         style = MaterialTheme.typography.bodySmall,
+                        fontStyle = FontStyle.Italic,
+                        fontWeight = FontWeight.Light,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
