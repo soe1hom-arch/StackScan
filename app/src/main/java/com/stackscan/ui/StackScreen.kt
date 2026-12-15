@@ -48,7 +48,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -63,7 +62,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -80,12 +78,18 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.stackscan.R
 import com.stackscan.processing.BitmapLoader
@@ -95,6 +99,219 @@ import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+
+private val GoldLight = Color(0xFFF6D98B)
+private val GoldDark = Color(0xFFB8892D)
+private val GoldInk = Color(0xFF3A2A00)
+
+// ───────────────────────── Glass helpers ─────────────────────────
+
+@Composable
+private fun isDark(): Boolean = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+
+@Composable
+private fun glassFill(selected: Boolean = false): Brush {
+    val cs = MaterialTheme.colorScheme
+    val base = if (isDark()) 0.72f else 0.90f
+    return Brush.linearGradient(
+        colors = if (selected) {
+            listOf(
+                cs.primary.copy(alpha = 0.34f),
+                cs.primaryContainer.copy(alpha = 0.85f),
+                cs.tertiary.copy(alpha = 0.22f),
+            )
+        } else {
+            listOf(
+                cs.primary.copy(alpha = 0.10f),
+                cs.surface.copy(alpha = base),
+                cs.tertiary.copy(alpha = 0.07f),
+            )
+        },
+    )
+}
+
+@Composable
+private fun glassBorder(selected: Boolean = false): BorderStroke {
+    val cs = MaterialTheme.colorScheme
+    return BorderStroke(
+        width = if (selected) 1.5.dp else 1.dp,
+        brush = Brush.linearGradient(
+            listOf(
+                cs.primary.copy(alpha = if (selected) 0.95f else 0.45f),
+                cs.outlineVariant.copy(alpha = 0.25f),
+                cs.tertiary.copy(alpha = if (selected) 0.65f else 0.25f),
+            ),
+        ),
+    )
+}
+
+private fun Modifier.glass(shape: Shape, fill: Brush): Modifier =
+    this.clip(shape).background(fill, shape)
+
+@Composable
+private fun PremiumIcon(emoji: String, highlighted: Boolean = false, size: Int = 36) {
+    val cs = MaterialTheme.colorScheme
+    val ring = if (highlighted) {
+        Brush.linearGradient(listOf(GoldLight, GoldDark))
+    } else {
+        Brush.linearGradient(
+            listOf(cs.outlineVariant.copy(alpha = 0.8f), cs.outlineVariant.copy(alpha = 0.3f)),
+        )
+    }
+    Box(
+        modifier = Modifier
+            .size(size.dp)
+            .clip(CircleShape)
+            .background(
+                Brush.linearGradient(
+                    listOf(
+                        cs.primary.copy(alpha = if (highlighted) 0.35f else 0.14f),
+                        cs.tertiary.copy(alpha = if (highlighted) 0.25f else 0.08f),
+                    ),
+                ),
+                CircleShape,
+            )
+            .border(1.dp, ring, CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(emoji, style = MaterialTheme.typography.titleMedium)
+    }
+}
+
+@Composable
+private fun GlassCard(
+    modifier: Modifier = Modifier,
+    shape: RoundedCornerShape = RoundedCornerShape(20.dp),
+    selected: Boolean = false,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Card(
+        modifier = modifier,
+        shape = shape,
+        colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        border = glassBorder(selected),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .glass(shape, glassFill(selected)),
+            content = content,
+        )
+    }
+}
+
+@Composable
+private fun GoldButton(
+    text: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val cs = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(16.dp)
+    val fill = if (enabled) {
+        Brush.linearGradient(listOf(GoldLight, GoldDark))
+    } else {
+        Brush.linearGradient(
+            listOf(cs.outlineVariant.copy(alpha = 0.45f), cs.outlineVariant.copy(alpha = 0.30f)),
+        )
+    }
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(fill, shape)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = if (enabled) GoldInk else cs.onSurface.copy(alpha = 0.4f),
+        )
+    }
+}
+
+@Composable
+private fun GlassDialog(
+    title: String,
+    emoji: String,
+    onDismiss: () -> Unit,
+    confirmText: String = "Tutup",
+    secondary: (@Composable () -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(26.dp)
+    val fill = Brush.linearGradient(
+        listOf(
+            cs.primary.copy(alpha = 0.22f),
+            cs.surface.copy(alpha = 0.97f),
+            cs.tertiary.copy(alpha = 0.14f),
+        ),
+    )
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp),
+            shape = shape,
+            colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+            border = glassBorder(selected = true),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .glass(shape, fill)
+                    .padding(22.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    PremiumIcon(emoji, highlighted = true, size = 40)
+                    Text(
+                        title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                HorizontalDivider(color = GoldLight.copy(alpha = 0.5f))
+                content()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Box { secondary?.invoke() }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(Brush.linearGradient(listOf(GoldLight, GoldDark)))
+                            .clickable(role = Role.Button, onClick = onDismiss)
+                            .padding(horizontal = 22.dp, vertical = 10.dp),
+                    ) {
+                        Text(
+                            confirmText,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = GoldInk,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ───────────────────────── Screen ─────────────────────────
 
 @Composable
 fun StackScreen(
@@ -151,6 +368,7 @@ fun StackScreen(
     var showGuide by remember { mutableStateOf(false) }
     var showLicense by remember { mutableStateOf(false) }
     var showHistory by remember { mutableStateOf(false) }
+    val cs = MaterialTheme.colorScheme
 
     if (showGuide) {
         GuideDialog(onDismiss = { showGuide = false })
@@ -178,219 +396,234 @@ fun StackScreen(
         )
     }
 
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            TopAppBar(
-                title = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(RoundedCornerShape(11.dp))
-                                .background(
-                                    Brush.linearGradient(
-                                        listOf(Color(0xFF22315E), Color(0xFF0B1022)),
-                                    ),
-                                )
-                                .border(1.dp, Color(0x4477D2FF), RoundedCornerShape(11.dp)),
-                            contentAlignment = Alignment.Center,
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        cs.primary.copy(alpha = 0.20f),
+                        cs.background,
+                        cs.tertiary.copy(alpha = 0.14f),
+                    ),
+                ),
+            ),
+    ) {
+        Scaffold(
+            containerColor = Color.Transparent,
+            topBar = {
+                TopAppBar(
+                    title = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Icon(
-                                painterResource(R.drawable.ic_frame_stack),
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(22.dp),
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(
+                                        Brush.linearGradient(
+                                            listOf(Color(0xFF22315E), Color(0xFF0B1022)),
+                                        ),
+                                    )
+                                    .border(
+                                        1.dp,
+                                        Brush.linearGradient(listOf(GoldLight, GoldDark)),
+                                        RoundedCornerShape(12.dp),
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    painterResource(R.drawable.ic_frame_stack),
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                Text("StackScan", fontWeight = FontWeight.Bold)
+                                Text(
+                                    "Stacking foto: serangga, makro, astro",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontStyle = FontStyle.Italic,
+                                    fontWeight = FontWeight.Light,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
-                        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                            Text("StackScan", fontWeight = FontWeight.Bold)
+                    },
+                    actions = {
+                        TextButton(onClick = viewModel::openSettings) {
+                            Text("⚙️ Setelan", fontWeight = FontWeight.SemiBold)
+                        }
+                        Box {
+                            IconButton(onClick = { menuOpen = true }) {
+                                Icon(
+                                    painterResource(R.drawable.ic_more),
+                                    contentDescription = "Menu lainnya",
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = menuOpen,
+                                onDismissRequest = { menuOpen = false },
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Riwayat hasil") },
+                                    onClick = {
+                                        menuOpen = false
+                                        showHistory = true
+                                    },
+                                    leadingIcon = {
+                                        Icon(painterResource(R.drawable.ic_layers), contentDescription = null)
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Panduan singkat") },
+                                    onClick = {
+                                        menuOpen = false
+                                        showGuide = true
+                                    },
+                                    leadingIcon = {
+                                        Icon(painterResource(R.drawable.ic_info), contentDescription = null)
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Tentang & lisensi") },
+                                    onClick = {
+                                        menuOpen = false
+                                        showLicense = true
+                                    },
+                                    leadingIcon = {
+                                        Icon(painterResource(R.drawable.ic_info), contentDescription = null)
+                                    },
+                                )
+                            }
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = Color.Transparent,
+                        scrolledContainerColor = Color.Transparent,
+                    ),
+                )
+            },
+        ) { padding ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                PickSection(
+                    hasPhotos = state.selectedUris.isNotEmpty(),
+                    onPickImages = onPickImages,
+                )
+
+                if (state.selectedUris.isNotEmpty()) {
+                    PhotoSection(
+                        uris = state.selectedUris,
+                        onRemove = viewModel::removePhoto,
+                        onClear = viewModel::clearPhotos,
+                    )
+                    CalibrationFrameCard(
+                        title = "Dark frames (opsional)",
+                        emoji = "🌑",
+                        count = state.darkFrameUris.size,
+                        activeText = "${state.darkFrameUris.size} foto gelap dipilih — noise sensor dikurangi sebelum stacking.",
+                        emptyText = "Foto gelap (lensa tertutup) untuk mengurangi noise sensor — disarankan untuk astro.",
+                        onPick = onPickDarkFrames,
+                        onClear = viewModel::clearDarkFrames,
+                    )
+                    CalibrationFrameCard(
+                        title = "Flat frames (opsional)",
+                        emoji = "🔆",
+                        count = state.flatFrameUris.size,
+                        activeText = "${state.flatFrameUris.size} foto flat dipilih — vignette lensa dikoreksi sebelum stacking.",
+                        emptyText = "Foto flat (bidik permukaan terang merata) untuk koreksi vignette lensa — disarankan untuk astro.",
+                        onPick = onPickFlatFrames,
+                        onClear = viewModel::clearFlatFrames,
+                    )
+                } else {
+                    EmptyStateCard()
+                }
+
+                state.warning?.let { warning -> WarningCard(warning, viewModel::dismissWarning) }
+
+                SettingsSummaryCard(
+                    state = state,
+                    onOpenSettings = viewModel::openSettings,
+                )
+
+                GoldButton(
+                    text = if (state.isProcessing) "Memproses..." else "✨ Stack & Simpan",
+                    enabled = state.selectedUris.size >= 2 && !state.isProcessing,
+                    onClick = { viewModel.startStacking(context) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(56.dp),
+                )
+
+                if (state.isProcessing) {
+                    GlassCard(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp)) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            LinearProgressIndicator(
+                                progress = { state.progress },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp)
+                                    .clip(RoundedCornerShape(50)),
+                                color = GoldDark,
+                                trackColor = GoldLight.copy(alpha = 0.3f),
+                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    state.progressLabel,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                TextButton(
+                                    onClick = { viewModel.cancelStacking(context) },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                ) {
+                                    Text("Batalkan")
+                                }
+                            }
                             Text(
-                                "Stacking foto: serangga, makro, astro",
+                                "Proses berjalan di latar belakang — boleh keluar dari aplikasi; " +
+                                    "notifikasi memberi tahu saat selesai.",
                                 style = MaterialTheme.typography.labelSmall,
+                                fontStyle = FontStyle.Italic,
+                                fontWeight = FontWeight.Light,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     }
-                },
-                actions = {
-                    TextButton(onClick = viewModel::openSettings) {
-                        Text("Setelan", fontWeight = FontWeight.SemiBold)
-                    }
-                    Box {
-                        IconButton(onClick = { menuOpen = true }) {
-                            Icon(
-                                painterResource(R.drawable.ic_more),
-                                contentDescription = "Menu lainnya",
-                            )
-                        }
-                        DropdownMenu(
-                            expanded = menuOpen,
-                            onDismissRequest = { menuOpen = false },
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text("Riwayat hasil") },
-                                onClick = {
-                                    menuOpen = false
-                                    showHistory = true
-                                },
-                                leadingIcon = {
-                                    Icon(painterResource(R.drawable.ic_layers), contentDescription = null)
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Panduan singkat") },
-                                onClick = {
-                                    menuOpen = false
-                                    showGuide = true
-                                },
-                                leadingIcon = {
-                                    Icon(painterResource(R.drawable.ic_info), contentDescription = null)
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Tentang & lisensi") },
-                                onClick = {
-                                    menuOpen = false
-                                    showLicense = true
-                                },
-                                leadingIcon = {
-                                    Icon(painterResource(R.drawable.ic_info), contentDescription = null)
-                                },
-                            )
-                        }
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surface,
-                ),
-            )
-        },
-    ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            PickSection(
-                hasPhotos = state.selectedUris.isNotEmpty(),
-                onPickImages = onPickImages,
-            )
-
-            if (state.selectedUris.isNotEmpty()) {
-                PhotoSection(
-                    uris = state.selectedUris,
-                    onRemove = viewModel::removePhoto,
-                    onClear = viewModel::clearPhotos,
-                )
-                CalibrationFrameCard(
-                    title = "Dark frames (opsional)",
-                    count = state.darkFrameUris.size,
-                    activeText = "${state.darkFrameUris.size} foto gelap dipilih — noise sensor dikurangi sebelum stacking.",
-                    emptyText = "Foto gelap (lensa tertutup) untuk mengurangi noise sensor — disarankan untuk astro.",
-                    onPick = onPickDarkFrames,
-                    onClear = viewModel::clearDarkFrames,
-                )
-                CalibrationFrameCard(
-                    title = "Flat frames (opsional)",
-                    count = state.flatFrameUris.size,
-                    activeText = "${state.flatFrameUris.size} foto flat dipilih — vignette lensa dikoreksi sebelum stacking.",
-                    emptyText = "Foto flat (bidik permukaan terang merata) untuk koreksi vignette lensa — disarankan untuk astro.",
-                    onPick = onPickFlatFrames,
-                    onClear = viewModel::clearFlatFrames,
-                )
-            } else {
-                EmptyStateCard()
-            }
-
-            state.warning?.let { warning -> WarningCard(warning, viewModel::dismissWarning) }
-
-            SettingsSummaryCard(
-                state = state,
-                onOpenSettings = viewModel::openSettings,
-            )
-
-            Button(
-                onClick = { viewModel.startStacking(context) },
-                enabled = state.selectedUris.size >= 2 && !state.isProcessing,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(54.dp),
-            ) {
-                Text(
-                    if (state.isProcessing) "Memproses..." else "Stack & Simpan",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                )
-            }
-
-            if (state.isProcessing) {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f)),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        LinearProgressIndicator(
-                            progress = { state.progress },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(6.dp)
-                                .clip(RoundedCornerShape(50)),
-                        )
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                state.progressLabel,
-                                style = MaterialTheme.typography.bodySmall,
-                                fontWeight = FontWeight.Medium,
-                                modifier = Modifier.weight(1f),
-                            )
-                            TextButton(
-                                onClick = { viewModel.cancelStacking(context) },
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                            ) {
-                                Text("Batalkan")
-                            }
-                        }
-                        Text(
-                            "Proses berjalan di latar belakang — boleh keluar dari aplikasi; " +
-                                "notifikasi memberi tahu saat selesai.",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
                 }
+
+                state.error?.let { error -> ErrorCard(error, viewModel::dismissError) }
+
+                state.resultUri?.let { uri ->
+                    ResultCard(
+                        uri = uri,
+                        usedFrames = state.usedFrames,
+                        isAlignOnly = state.algorithm == StackAlgorithm.ALIGN,
+                        width = state.resultWidth,
+                        height = state.resultHeight,
+                        sizeBytes = state.resultSizeBytes,
+                        processingMillis = state.processingMillis,
+                        tiffUri = state.tiffUri,
+                        onRestart = viewModel::clearPhotos,
+                    )
+                }
+
+                Spacer(Modifier.height(8.dp))
             }
-
-            state.error?.let { error -> ErrorCard(error, viewModel::dismissError) }
-
-            state.resultUri?.let { uri ->
-                ResultCard(
-                    uri = uri,
-                    usedFrames = state.usedFrames,
-                    isAlignOnly = state.algorithm == StackAlgorithm.ALIGN,
-                    width = state.resultWidth,
-                    height = state.resultHeight,
-                    sizeBytes = state.resultSizeBytes,
-                    processingMillis = state.processingMillis,
-                    tiffUri = state.tiffUri,
-                    onRestart = viewModel::clearPhotos,
-                )
-            }
-
-            Spacer(Modifier.height(8.dp))
         }
     }
 }
@@ -399,11 +632,11 @@ fun StackScreen(
 private fun PickSection(hasPhotos: Boolean, onPickImages: () -> Unit) {
     OutlinedButton(
         onClick = onPickImages,
-        shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)),
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.4.dp, Brush.linearGradient(listOf(GoldLight, GoldDark))),
         modifier = Modifier
             .fillMaxWidth()
-            .height(52.dp),
+            .height(54.dp),
     ) {
         Icon(painterResource(R.drawable.ic_add), contentDescription = null)
         Spacer(Modifier.width(8.dp))
@@ -416,14 +649,11 @@ private fun PickSection(hasPhotos: Boolean, onPickImages: () -> Unit) {
 
 @Composable
 private fun PhotoSection(uris: List<Uri>, onRemove: (Int) -> Unit, onClear: () -> Unit) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f)),
-    ) {
+    GlassCard(modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                PremiumIcon("🖼️", highlighted = true, size = 36)
+                Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         "${uris.size} foto dipilih",
@@ -434,8 +664,9 @@ private fun PhotoSection(uris: List<Uri>, onRemove: (Int) -> Unit, onClear: () -
                         Text(
                             "Mode Pro: ${uris.size} frame diproses streaming (lebih lama, lebih bersih)",
                             style = MaterialTheme.typography.labelSmall,
+                            fontStyle = FontStyle.Italic,
+                            fontWeight = FontWeight.Light,
                             color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.Medium,
                         )
                     }
                 }
@@ -456,18 +687,14 @@ private fun PhotoSection(uris: List<Uri>, onRemove: (Int) -> Unit, onClear: () -
 @Composable
 private fun CalibrationFrameCard(
     title: String,
+    emoji: String,
     count: Int,
     activeText: String,
     emptyText: String,
     onPick: () -> Unit,
     onClear: () -> Unit,
 ) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f)),
-    ) {
+    GlassCard(modifier = Modifier.fillMaxWidth(), selected = count > 0) {
         Column(
             modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -477,11 +704,18 @@ private fun CalibrationFrameCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text(
-                    title,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                )
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    PremiumIcon(emoji, highlighted = count > 0, size = 32)
+                    Text(
+                        title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     if (count > 0) {
                         TextButton(
@@ -498,6 +732,8 @@ private fun CalibrationFrameCard(
             Text(
                 if (count > 0) activeText else emptyText,
                 style = MaterialTheme.typography.bodySmall,
+                fontStyle = FontStyle.Italic,
+                fontWeight = FontWeight.Light,
                 color = if (count > 0) {
                     MaterialTheme.colorScheme.onSurface
                 } else {
@@ -525,9 +761,13 @@ private fun ThumbnailItem(index: Int, uri: Uri, onRemove: () -> Unit) {
             Box(
                 modifier = Modifier
                     .size(76.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(12.dp))
                     .background(MaterialTheme.colorScheme.surface)
-                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp)),
+                    .border(
+                        1.dp,
+                        Brush.linearGradient(listOf(GoldLight.copy(alpha = 0.8f), GoldDark.copy(alpha = 0.4f))),
+                        RoundedCornerShape(12.dp),
+                    ),
                 contentAlignment = Alignment.Center,
             ) {
                 thumb?.let {
@@ -558,6 +798,8 @@ private fun ThumbnailItem(index: Int, uri: Uri, onRemove: () -> Unit) {
         Text(
             "${index + 1}",
             style = MaterialTheme.typography.labelSmall,
+            fontStyle = FontStyle.Italic,
+            fontWeight = FontWeight.Light,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
@@ -565,25 +807,18 @@ private fun ThumbnailItem(index: Int, uri: Uri, onRemove: () -> Unit) {
 
 @Composable
 private fun EmptyStateCard() {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f)),
-    ) {
+    GlassCard(modifier = Modifier.fillMaxWidth()) {
         Row(
             Modifier.padding(14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Icon(
-                painterResource(R.drawable.ic_info),
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-            )
+            PremiumIcon("📸", highlighted = true, size = 42)
             Text(
                 "Belum ada foto. Pilih minimal 2 foto dari scene yang sama — 17+ foto otomatis Mode Pro streaming (tanpa batas).",
                 style = MaterialTheme.typography.bodyMedium,
+                fontStyle = FontStyle.Italic,
+                fontWeight = FontWeight.Light,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -594,7 +829,7 @@ private fun EmptyStateCard() {
 private fun WarningCard(warning: String, onDismiss: () -> Unit) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
     ) {
         Row(
@@ -627,7 +862,7 @@ private fun WarningCard(warning: String, onDismiss: () -> Unit) {
 private fun ErrorCard(error: String, onDismiss: () -> Unit) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -669,19 +904,14 @@ private fun ResultCard(
         }
     }
 
-    Card(
+    GlassCard(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+        shape = RoundedCornerShape(22.dp),
+        selected = true,
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    painterResource(R.drawable.ic_check_circle),
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                )
+                PremiumIcon("🏆", highlighted = true, size = 40)
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
@@ -696,6 +926,8 @@ private fun ResultCard(
                             "Selesai — $usedFrames foto digunakan"
                         },
                         style = MaterialTheme.typography.labelSmall,
+                        fontStyle = FontStyle.Italic,
+                        fontWeight = FontWeight.Light,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -706,7 +938,12 @@ private fun ResultCard(
                     contentDescription = "Hasil stacking",
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp)),
+                        .clip(RoundedCornerShape(14.dp))
+                        .border(
+                            1.dp,
+                            Brush.linearGradient(listOf(GoldLight, GoldDark)),
+                            RoundedCornerShape(14.dp),
+                        ),
                     contentScale = ContentScale.FillWidth,
                 )
             }
@@ -715,7 +952,7 @@ private fun ResultCard(
                     .fillMaxWidth()
                     .background(
                         MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
-                        RoundedCornerShape(10.dp),
+                        RoundedCornerShape(12.dp),
                     )
                     .padding(10.dp),
                 verticalArrangement = Arrangement.spacedBy(3.dp),
@@ -732,6 +969,8 @@ private fun ResultCard(
                         "Tersimpan di Pictures/StackScan"
                     },
                     style = MaterialTheme.typography.bodySmall,
+                    fontStyle = FontStyle.Italic,
+                    fontWeight = FontWeight.Light,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -748,7 +987,11 @@ private fun ResultCard(
                         }
                         context.startActivity(Intent.createChooser(intent, "Bagikan hasil"))
                     },
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(50),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = GoldDark,
+                        contentColor = Color.White,
+                    ),
                 ) {
                     Icon(painterResource(R.drawable.ic_share), contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
@@ -764,7 +1007,7 @@ private fun ResultCard(
                             }
                             context.startActivity(Intent.createChooser(intent, "Bagikan TIFF 16-bit"))
                         },
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(50),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.secondary,
                             contentColor = MaterialTheme.colorScheme.onSecondary,
@@ -777,7 +1020,7 @@ private fun ResultCard(
                 }
                 OutlinedButton(
                     onClick = onRestart,
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(50),
                 ) {
                     Text("Mulai Lagi")
                 }
@@ -794,58 +1037,61 @@ private fun SettingsSummaryCard(state: StackUiState, onOpenSettings: () -> Unit)
         else -> state.preset.label
     }
 
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f)),
-    ) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    GlassCard(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            PremiumIcon("🎚️", highlighted = true, size = 38)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        "Setelan",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(Brush.linearGradient(listOf(GoldLight, GoldDark))),
                     ) {
                         Text(
-                            "Setelan",
-                            style = MaterialTheme.typography.titleSmall,
+                            activeBadge,
+                            style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
+                            color = GoldInk,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 2.dp),
                         )
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-                        ) {
-                            Text(
-                                activeBadge,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                            )
-                        }
                     }
-                    Text(
-                        if (state.preset == StackPreset.MANUAL) {
-                            "${state.mode.label} · ${state.algorithm.label} · ${state.quality.label}" +
-                                " · Ketajaman ${(state.sharpenStrength * 100).toInt()}%" +
-                                " · LPR ${if (state.lightPollutionReduction) "Aktif" else "Mati"}" +
-                                " · TIFF ${if (state.saveTiff) "Aktif" else "Mati"}"
-                        } else {
-                            "${state.algorithm.label} · ${state.quality.label} · TIFF ${if (state.saveTiff) "Aktif" else "Mati"}"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
                 }
-                TextButton(
-                    onClick = onOpenSettings,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                ) { Text("Ubah", fontWeight = FontWeight.SemiBold) }
+                Text(
+                    if (state.preset == StackPreset.MANUAL) {
+                        "${state.mode.label} · ${state.algorithm.label} · ${state.quality.label}" +
+                            " · Ketajaman ${(state.sharpenStrength * 100).toInt()}%" +
+                            " · LPR ${if (state.lightPollutionReduction) "Aktif" else "Mati"}" +
+                            " · TIFF ${if (state.saveTiff) "Aktif" else "Mati"}"
+                    } else {
+                        "${state.algorithm.label} · ${state.quality.label} · TIFF ${if (state.saveTiff) "Aktif" else "Mati"}"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    fontStyle = FontStyle.Italic,
+                    fontWeight = FontWeight.Light,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
+            TextButton(
+                onClick = onOpenSettings,
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+            ) { Text("Ubah", fontWeight = FontWeight.SemiBold) }
         }
     }
 }
+
+// ───────────────────────── Dialogs ─────────────────────────
 
 @Composable
 private fun AboutDialog(onDismiss: () -> Unit) {
@@ -866,141 +1112,148 @@ private fun AboutDialog(onDismiss: () -> Unit) {
             }
         }
     }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(20.dp),
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Tutup", fontWeight = FontWeight.SemiBold) }
-        },
-        text = {
-            Column(
-                Modifier
-                    .heightIn(max = 540.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                AboutHero(versionName)
-                AboutSection("Tentang aplikasi") {
-                    Text(
-                        "StackScan menggabungkan banyak foto menjadi satu hasil yang lebih tajam dan bersih — " +
-                            "dari objek makro sehari-hari hingga langit malam. Setiap frame diselaraskan dan " +
-                            "ditumpuk secara presisi, lalu dikoreksi untuk menghasilkan detail terbaik.",
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                }
-                AboutSection("Fitur utama") {
-                    AboutFeatureChips()
-                }
-                AboutSection("Teknologi") {
-                    Text(
-                        "Dibangun dengan OpenCV, LibRaw (decode RAW/DNG), Kotlin & Jetpack Compose. " +
-                            "Algoritma stacking mengikuti teknik standar astronomi/fotografi yang terdokumentasi publik.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        "100% pemrosesan offline di perangkat — foto Anda tidak pernah dikirim, " +
-                            "diunggah, atau dikumpulkan.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                AboutSection("Pengembang") {
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable {
-                                try {
-                                    context.startActivity(
-                                        Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/soe1hom-arch/StackScan")),
-                                    )
-                                } catch (_: Throwable) {
-                                    // Browser tidak tersedia — abaikan.
-                                }
-                            },
-                        shape = RoundedCornerShape(12.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    ) {
-                        Row(
-                            Modifier.padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(
-                                        Brush.linearGradient(
-                                            listOf(Color(0xFF1E2A52), Color(0xFF0C1122)),
-                                        ),
-                                    ),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    painterResource(R.drawable.ic_star_sharp),
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.starAccent,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                            }
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    "soe1hom-arch",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                                Text(
-                                    "Kode sumber terbuka — laporan masalah & saran diterima.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            Icon(
-                                painterResource(R.drawable.ic_share),
-                                contentDescription = "Buka GitHub",
-                                modifier = Modifier.size(18.dp),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-                AboutSection("Lisensi") {
-                    Text(
-                        "© 2026 soe1hom-arch. Aplikasi dilisensikan di bawah Apache License 2.0. " +
-                            "StackScan tidak berafiliasi dengan lembaga mana pun.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    TextButton(
-                        onClick = {
+
+    GlassDialog(
+        title = "Tentang StackScan",
+        emoji = "ℹ️",
+        onDismiss = onDismiss,
+    ) {
+        Column(
+            Modifier
+                .heightIn(max = 480.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            AboutHero(versionName)
+            AboutSection("Tentang aplikasi") {
+                Text(
+                    "StackScan menggabungkan banyak foto menjadi satu hasil yang lebih tajam dan bersih — " +
+                        "dari objek makro sehari-hari hingga langit malam. Setiap frame diselaraskan dan " +
+                        "ditumpuk secara presisi, lalu dikoreksi untuk menghasilkan detail terbaik.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontStyle = FontStyle.Italic,
+                    fontWeight = FontWeight.Light,
+                )
+            }
+            AboutSection("Fitur utama") {
+                AboutFeatureChips()
+            }
+            AboutSection("Teknologi") {
+                Text(
+                    "Dibangun dengan OpenCV, LibRaw (decode RAW/DNG), Kotlin & Jetpack Compose. " +
+                        "Algoritma stacking mengikuti teknik standar astronomi/fotografi yang terdokumentasi publik.",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontStyle = FontStyle.Italic,
+                    fontWeight = FontWeight.Light,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    "100% pemrosesan offline di perangkat — foto Anda tidak pernah dikirim, " +
+                        "diunggah, atau dikumpulkan.",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontStyle = FontStyle.Italic,
+                    fontWeight = FontWeight.Light,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            AboutSection("Pengembang") {
+                GlassCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable {
                             try {
                                 context.startActivity(
-                                    Intent(Intent.ACTION_VIEW, Uri.parse("https://www.apache.org/licenses/LICENSE-2.0")),
+                                    Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/soe1hom-arch/StackScan")),
                                 )
                             } catch (_: Throwable) {
                                 // Browser tidak tersedia — abaikan.
                             }
                         },
+                    shape = RoundedCornerShape(16.dp),
+                ) {
+                    Row(
+                        Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Text("Apache License 2.0")
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(
+                                    Brush.linearGradient(
+                                        listOf(Color(0xFF1E2A52), Color(0xFF0C1122)),
+                                    ),
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                painterResource(R.drawable.ic_star_sharp),
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.starAccent,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                "soe1hom-arch",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                "Kode sumber terbuka — laporan masalah & saran diterima.",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontStyle = FontStyle.Italic,
+                                fontWeight = FontWeight.Light,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Icon(
+                            painterResource(R.drawable.ic_share),
+                            contentDescription = "Buka GitHub",
+                            modifier = Modifier.size(18.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    Text(
-                        "Lisensi Pihak Ketiga",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Text(
-                        notices ?: "Teks lisensi tidak ditemukan.",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
                 }
             }
-        },
-    )
+            AboutSection("Lisensi") {
+                Text(
+                    "© 2026 soe1hom-arch. Aplikasi dilisensikan di bawah Apache License 2.0. " +
+                        "StackScan tidak berafiliasi dengan lembaga mana pun.",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontStyle = FontStyle.Italic,
+                    fontWeight = FontWeight.Light,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                TextButton(
+                    onClick = {
+                        try {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse("https://www.apache.org/licenses/LICENSE-2.0")),
+                            )
+                        } catch (_: Throwable) {
+                            // Browser tidak tersedia — abaikan.
+                        }
+                    },
+                ) {
+                    Text("Apache License 2.0")
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Text(
+                    "Lisensi Pihak Ketiga",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    notices ?: "Teks lisensi tidak ditemukan.",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Light,
+                )
+            }
+        }
+    }
 }
 
 @Composable
@@ -1008,11 +1261,16 @@ private fun AboutHero(versionName: String) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(20.dp))
             .background(
                 Brush.linearGradient(
                     listOf(Color(0xFF1E2A52), Color(0xFF0A0E1E)),
                 ),
+            )
+            .border(
+                1.dp,
+                Brush.linearGradient(listOf(GoldLight.copy(alpha = 0.8f), GoldDark.copy(alpha = 0.3f))),
+                RoundedCornerShape(20.dp),
             )
             .padding(horizontal = 16.dp, vertical = 20.dp),
         contentAlignment = Alignment.Center,
@@ -1054,12 +1312,15 @@ private fun AboutHero(versionName: String) {
                     "StackScan",
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.ExtraBold,
+                    color = Color.White,
                 )
             }
             Text(
                 "Stacking foto presisi: makro, serangga & astrofotografi",
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontStyle = FontStyle.Italic,
+                fontWeight = FontWeight.Light,
+                color = Color(0xFFC9D4F2),
             )
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 AboutChip("v$versionName", MaterialTheme.colorScheme.starAccent)
@@ -1095,7 +1356,7 @@ private fun AboutSection(title: String, content: @Composable ColumnScope.() -> U
                     .width(4.dp)
                     .height(16.dp)
                     .background(
-                        MaterialTheme.colorScheme.starAccent,
+                        Brush.verticalGradient(listOf(GoldLight, GoldDark)),
                         RoundedCornerShape(2.dp),
                     ),
             )
@@ -1124,15 +1385,19 @@ private fun AboutFeatureChips() {
         features.chunked(2).forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 row.forEach { (title, desc) ->
-                    Card(
+                    GlassCard(
                         modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        shape = RoundedCornerShape(14.dp),
                     ) {
                         Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(title, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                            Text(desc, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                desc,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontStyle = FontStyle.Italic,
+                                fontWeight = FontWeight.Light,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
                     }
                 }
@@ -1143,35 +1408,58 @@ private fun AboutFeatureChips() {
 
 @Composable
 private fun GuideDialog(onDismiss: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(20.dp),
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Tutup", fontWeight = FontWeight.SemiBold) }
-        },
-        title = { Text("Panduan singkat", fontWeight = FontWeight.Bold) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    "1. Ambil beberapa foto tanpa menggeser posisi (burst) — makin banyak foto, makin bersih hasilnya.",
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                Text(
-                    "2. Pilih foto-foto itu, lalu tekan Stack & Simpan.",
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                Text(
-                    "3. Untuk bintang: pakai tripod, preset Astro, dan foto RAW/DNG dari galeri.",
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                Text(
-                    "4. Stacking berjalan di latar belakang — boleh keluar aplikasi; " +
-                        "notifikasi memberi tahu saat selesai.",
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-            }
-        },
-    )
+    GlassDialog(
+        title = "Panduan singkat",
+        emoji = "📖",
+        onDismiss = onDismiss,
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            GuideStep(
+                "1",
+                "Ambil beberapa foto tanpa menggeser posisi (burst) — makin banyak foto, makin bersih hasilnya.",
+            )
+            GuideStep("2", "Pilih foto-foto itu, lalu tekan Stack & Simpan.")
+            GuideStep(
+                "3",
+                "Untuk bintang: pakai tripod, preset Astro, dan foto RAW/DNG dari galeri.",
+            )
+            GuideStep(
+                "4",
+                "Stacking berjalan di latar belakang — boleh keluar aplikasi; " +
+                    "notifikasi memberi tahu saat selesai.",
+            )
+        }
+    }
+}
+
+@Composable
+private fun GuideStep(number: String, text: String) {
+    Row(
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(26.dp)
+                .clip(CircleShape)
+                .background(Brush.linearGradient(listOf(GoldLight, GoldDark))),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                number,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = GoldInk,
+            )
+        }
+        Text(
+            text,
+            style = MaterialTheme.typography.bodyMedium,
+            fontStyle = FontStyle.Italic,
+            fontWeight = FontWeight.Light,
+            modifier = Modifier.weight(1f),
+        )
+    }
 }
 
 private fun formatSize(bytes: Long): String {
@@ -1201,39 +1489,37 @@ private fun HistoryDialog(
     onClear: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(20.dp),
-        title = { Text("Riwayat Hasil", fontWeight = FontWeight.Bold) },
-        text = {
-            if (entries.isEmpty()) {
-                Text(
-                    "Belum ada hasil stacking. Setiap hasil yang berhasil tersimpan otomatis di sini — termasuk frame Align only.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            } else {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 440.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    itemsIndexed(entries) { index, entry ->
-                        HistoryRow(entry = entry, onClick = { onOpen(entry) }, onRemove = { onRemove(index) })
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Tutup", fontWeight = FontWeight.SemiBold) }
-        },
-        dismissButton = {
+    GlassDialog(
+        title = "Riwayat Hasil",
+        emoji = "🕘",
+        onDismiss = onDismiss,
+        secondary = {
             if (entries.isNotEmpty()) {
                 TextButton(onClick = onClear) { Text("Bersihkan semua") }
             }
         },
-    )
+    ) {
+        if (entries.isEmpty()) {
+            Text(
+                "Belum ada hasil stacking. Setiap hasil yang berhasil tersimpan otomatis di sini — termasuk frame Align only.",
+                style = MaterialTheme.typography.bodyMedium,
+                fontStyle = FontStyle.Italic,
+                fontWeight = FontWeight.Light,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 400.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                itemsIndexed(entries) { index, entry ->
+                    HistoryRow(entry = entry, onClick = { onOpen(entry) }, onRemove = { onRemove(index) })
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -1248,14 +1534,13 @@ private fun HistoryRow(entry: StackHistoryEntry, onClick: () -> Unit, onRemove: 
             }
         }
     }
-    Card(
+    val shape = RoundedCornerShape(14.dp)
+    GlassCard(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(shape)
             .clickable(onClick = onClick),
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+        shape = shape,
     ) {
         Row(
             Modifier.padding(8.dp),
@@ -1264,8 +1549,13 @@ private fun HistoryRow(entry: StackHistoryEntry, onClick: () -> Unit, onRemove: 
             Box(
                 modifier = Modifier
                     .size(52.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(MaterialTheme.colorScheme.surface),
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(MaterialTheme.colorScheme.surface)
+                    .border(
+                        1.dp,
+                        Brush.linearGradient(listOf(GoldLight.copy(alpha = 0.8f), GoldDark.copy(alpha = 0.4f))),
+                        RoundedCornerShape(10.dp),
+                    ),
                 contentAlignment = Alignment.Center,
             ) {
                 thumb?.let {
@@ -1288,11 +1578,15 @@ private fun HistoryRow(entry: StackHistoryEntry, onClick: () -> Unit, onRemove: 
                 Text(
                     "${entry.usedFrames} frame · ${formatHistoryDate(entry.timestamp)}",
                     style = MaterialTheme.typography.labelSmall,
+                    fontStyle = FontStyle.Italic,
+                    fontWeight = FontWeight.Light,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(
                     "${entry.width}×${entry.height} · ${formatHistorySize(entry.sizeBytes)}",
                     style = MaterialTheme.typography.labelSmall,
+                    fontStyle = FontStyle.Italic,
+                    fontWeight = FontWeight.Light,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
