@@ -16,8 +16,8 @@
 
 package com.stackscan.ui
 
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
@@ -37,7 +37,7 @@ private val StackScanDarkColors = darkColorScheme(
     onTertiaryContainer = Color(0xFFFFDDB0),
     background = Color(0xFF0F1115),
     onBackground = Color(0xFFE2E6EC),
-    surface = Color(0xFF0F1115),
+    surface = Color(0xFF141820),
     onSurface = Color(0xFFE2E6EC),
     surfaceVariant = Color(0xFF1B2027),
     onSurfaceVariant = Color(0xFFB0B7C2),

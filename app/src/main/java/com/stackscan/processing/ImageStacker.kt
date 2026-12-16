@@ -347,7 +347,7 @@ object ImageStacker {
                 stacked, usedFrames, upscale2x, sharpenStrength, vignetteCorrection, vignetteStrength,
                 lightPollutionReduction, lprStrength, skyBrightness, enhanceStarColor, starColorStrength,
                 saveTiff, autoBrightness, mergePixels, hdr, wbTemperatureK, colorSpace, onProgress, 0.55f,
-                skyMask,
+                skyMask, astroMode,
             )
         } finally {
             frameMats.forEach { it.release() }
@@ -594,7 +594,7 @@ object ImageStacker {
             stacked, usedFrames, upscale2x, sharpenStrength, vignetteCorrection, vignetteStrength,
             lightPollutionReduction, lprStrength, skyBrightness, enhanceStarColor, starColorStrength,
             saveTiff, autoBrightness, mergePixels, hdr, wbTemperatureK, colorSpace, onProgress, 0.5f,
-            adjustMask,
+            adjustMask, astroMode,
         )
         adjustMask?.release()
         return result
@@ -729,7 +729,7 @@ object ImageStacker {
             stacked, usedFrames, upscale2x, sharpenStrength, vignetteCorrection, vignetteStrength,
             lightPollutionReduction, lprStrength, skyBrightness, enhanceStarColor, starColorStrength,
             saveTiff, autoBrightness, mergePixels, hdr, wbTemperatureK, colorSpace, onProgress, 0.86f,
-            adjustMask,
+            adjustMask, astroMode,
         )
         adjustMask?.release()
         return result
@@ -1141,6 +1141,7 @@ object ImageStacker {
             stacked, usedFrames, upscale2x, sharpenStrength, vignetteCorrection, vignetteStrength,
             lightPollutionReduction, lprStrength, skyBrightness, enhanceStarColor, starColorStrength,
             saveTiff, autoBrightness, mergePixels, hdr, wbTemperatureK, colorSpace, onProgress, 0.65f,
+            astroMode = true,
         )
     }
 
@@ -2434,6 +2435,7 @@ object ImageStacker {
         onProgress: (Float, String) -> Unit,
         progressBase: Float,
         skyMask: Mat? = null,
+        astroMode: Boolean = false,
     ): StackResult {
         val span = (0.99f - progressBase).coerceAtLeast(0.01f)
         var stacked = stacked0
@@ -2451,7 +2453,7 @@ object ImageStacker {
         if (lightPollutionReduction && lprStrength > 0.001f) {
             onProgress(progressBase + 0.30f * span, "Mengurangi polusi cahaya langit...")
             stacked = lightPollutionReduce(stacked, lprStrength)
-        } else {
+        } else if (astroMode) {
             onProgress(progressBase + 0.34f * span, "Menghapus gradien residual (per-channel)...")
             removeGradientPostStack(stacked, 0.5f)
         }
@@ -2461,7 +2463,7 @@ object ImageStacker {
             stacked = vignetteCorrect(stacked, vignetteStrength)
         }
 
-        if (skyMask == null) {
+        if (astroMode && skyMask == null) {
             onProgress(progressBase + 0.46f * span, "Menetralkan warna latar...")
             neutralizeBackgroundChannels(stacked, 0.25f)
         }
@@ -2510,15 +2512,16 @@ object ImageStacker {
         }
 
         if (upscale2x && !mergePixels && merged.cols() <= 3072 && merged.rows() <= 3072) {
-            onProgress(progressBase + 0.70f * span, "Memperbesar detail (2x)...")
+            onProgress(progressBase + 0.70f * span, "Mempertebal resolusi & detail (2x)...")
             val big = Mat()
+            val interp = if (astroMode) Imgproc.INTER_CUBIC else Imgproc.INTER_LANCZOS4
             Imgproc.resize(
                 merged,
                 big,
                 Size(merged.cols() * 2.0, merged.rows() * 2.0),
                 0.0,
                 0.0,
-                Imgproc.INTER_CUBIC,
+                interp,
             )
             merged.release()
             merged = big

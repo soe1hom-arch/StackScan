@@ -18,16 +18,27 @@
 
 package com.stackscan.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -35,6 +46,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -49,9 +62,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
+import androidx.compose.material3.TabRowDefaults
+import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -65,9 +81,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import com.stackscan.R
 import com.stackscan.processing.OutputColorSpace
 
@@ -75,11 +101,99 @@ private data class SettingInfo(val title: String, val description: String)
 
 private val LocalShowInfo = staticCompositionLocalOf<(SettingInfo) -> Unit> { {} }
 
-private enum class SettingsTab(val label: String) {
-    ALGORITHM("Algoritma"),
-    CORRECTION("Koreksi"),
-    OUTPUT("Output"),
+private val GoldLight = Color(0xFFF6D98B)
+private val GoldDark = Color(0xFFB8892D)
+
+private enum class SettingsTab(val label: String, val emoji: String) {
+    ALGORITHM("Algoritma", "⚙️"),
+    CORRECTION("Koreksi", "🎨"),
+    OUTPUT("Output", "💾"),
 }
+
+private fun presetEmoji(preset: StackPreset): String = when (preset) {
+    StackPreset.GENERAL -> "📷"
+    StackPreset.ASTRO -> "🌌"
+    StackPreset.SEQUATOR -> "🌠"
+    StackPreset.DEEP_SKY -> "🔭"
+    StackPreset.MANUAL -> "🎛️"
+    else -> "⭐"
+}
+
+// ───────────────────────── Glass helpers ─────────────────────────
+
+@Composable
+private fun isDark(): Boolean = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+
+@Composable
+private fun glassFill(selected: Boolean = false): Brush {
+    val cs = MaterialTheme.colorScheme
+    val base = if (isDark()) 0.72f else 0.90f
+    return Brush.linearGradient(
+        colors = if (selected) {
+            listOf(
+                cs.primary.copy(alpha = 0.34f),
+                cs.primaryContainer.copy(alpha = 0.85f),
+                cs.tertiary.copy(alpha = 0.22f),
+            )
+        } else {
+            listOf(
+                cs.primary.copy(alpha = 0.10f),
+                cs.surface.copy(alpha = base),
+                cs.tertiary.copy(alpha = 0.07f),
+            )
+        },
+    )
+}
+
+@Composable
+private fun glassBorder(selected: Boolean = false): BorderStroke {
+    val cs = MaterialTheme.colorScheme
+    return BorderStroke(
+        width = if (selected) 1.5.dp else 1.dp,
+        brush = Brush.linearGradient(
+            listOf(
+                cs.primary.copy(alpha = if (selected) 0.95f else 0.45f),
+                cs.outlineVariant.copy(alpha = 0.25f),
+                cs.tertiary.copy(alpha = if (selected) 0.65f else 0.25f),
+            ),
+        ),
+    )
+}
+
+private fun Modifier.glass(shape: Shape, fill: Brush): Modifier =
+    this.clip(shape).background(fill, shape)
+
+@Composable
+private fun PremiumIcon(emoji: String, highlighted: Boolean = false, size: Int = 36) {
+    val cs = MaterialTheme.colorScheme
+    val ring = if (highlighted) {
+        Brush.linearGradient(listOf(GoldLight, GoldDark))
+    } else {
+        Brush.linearGradient(
+            listOf(cs.outlineVariant.copy(alpha = 0.8f), cs.outlineVariant.copy(alpha = 0.3f)),
+        )
+    }
+    Box(
+        modifier = Modifier
+            .size(size.dp)
+            .clip(CircleShape)
+            .background(
+                Brush.linearGradient(
+                    listOf(
+                        cs.primary.copy(alpha = if (highlighted) 0.35f else 0.14f),
+                        cs.tertiary.copy(alpha = if (highlighted) 0.25f else 0.08f),
+                    ),
+                ),
+                CircleShape,
+            )
+            .border(1.dp, ring, CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(emoji, style = MaterialTheme.typography.titleMedium)
+    }
+}
+
+// ───────────────────────── Screen ─────────────────────────
 
 @Composable
 fun SettingsScreen(
@@ -122,100 +236,285 @@ fun SettingsScreen(
     var infoDialog by remember { mutableStateOf<SettingInfo?>(null) }
     var tab by remember { mutableStateOf(SettingsTab.ALGORITHM) }
     val manual = state.preset == StackPreset.MANUAL || state.preset == StackPreset.CUSTOM
+    val cs = MaterialTheme.colorScheme
 
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text("Setelan", fontWeight = FontWeight.Bold)
-                        Text(
-                            "Preset, algoritma, koreksi & output",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(painterResource(R.drawable.ic_back), contentDescription = "Kembali")
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        cs.primary.copy(alpha = 0.20f),
+                        cs.background,
+                        cs.tertiary.copy(alpha = 0.14f),
+                    ),
                 ),
-            )
-        },
-    ) { padding ->
-        CompositionLocalProvider(LocalShowInfo provides { info -> infoDialog = info }) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding)
-                    .verticalScroll(rememberScrollState())
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                PresetSelectorCard(
-                    preset = state.preset,
-                    state = state,
-                    onPresetChange = onPresetChange,
-                    onApplyCustomPreset = onApplyCustomPreset,
-                    onDeleteCustomPreset = onDeleteCustomPreset,
-                    onSaveCustomPreset = onSaveCustomPreset,
-                )
-
-                if (manual) {
-                    TabRow(
-                        selectedTabIndex = tab.ordinal,
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                    ) {
-                        SettingsTab.entries.forEach { item ->
-                            Tab(
-                                selected = tab == item,
-                                onClick = { tab = item },
-                                text = { Text(item.label) },
+            ),
+    ) {
+        Scaffold(
+            containerColor = Color.Transparent,
+            topBar = {
+                TopAppBar(
+                    title = {
+                        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                            Text(
+                                "Setelan",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                "Preset, algoritma, koreksi & output",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontStyle = FontStyle.Italic,
+                                fontWeight = FontWeight.Light,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End,
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(
+                                painterResource(R.drawable.ic_back),
+                                contentDescription = "Kembali",
+                            )
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = Color.Transparent,
+                        scrolledContainerColor = Color.Transparent,
+                    ),
+                )
+            },
+        ) { padding ->
+            CompositionLocalProvider(LocalShowInfo provides { info -> infoDialog = info }) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(padding)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    PresetSelectorCard(
+                        preset = state.preset,
+                        state = state,
+                        onPresetChange = onPresetChange,
+                        onApplyCustomPreset = onApplyCustomPreset,
+                        onDeleteCustomPreset = onDeleteCustomPreset,
+                        onSaveCustomPreset = onSaveCustomPreset,
+                    )
+
+                    AnimatedVisibility(
+                        visible = manual,
+                        enter = fadeIn() + expandVertically(),
+                        exit = fadeOut() + shrinkVertically(),
                     ) {
-                        TextButton(onClick = {
-                            when (tab) {
-                                SettingsTab.ALGORITHM -> onResetAlgorithm()
-                                SettingsTab.CORRECTION -> onResetCorrection()
-                                SettingsTab.OUTPUT -> onResetOutput()
+                        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                            val tabShape = RoundedCornerShape(16.dp)
+                            Surface(
+                                shape = tabShape,
+                                color = Color.Transparent,
+                                border = glassBorder(),
+                                modifier = Modifier.glass(tabShape, glassFill()),
+                            ) {
+                                TabRow(
+                                    selectedTabIndex = tab.ordinal,
+                                    containerColor = Color.Transparent,
+                                    contentColor = MaterialTheme.colorScheme.primary,
+                                    indicator = { tabPositions ->
+                                        if (tab.ordinal < tabPositions.size) {
+                                            TabRowDefaults.SecondaryIndicator(
+                                                modifier = Modifier.tabIndicatorOffset(tabPositions[tab.ordinal]),
+                                                height = 3.dp,
+                                                color = GoldDark,
+                                            )
+                                        }
+                                    },
+                                    divider = {},
+                                ) {
+                                    SettingsTab.entries.forEach { item ->
+                                        val selected = tab == item
+                                        Tab(
+                                            selected = selected,
+                                            onClick = { tab = item },
+                                            text = {
+                                                Text(
+                                                    "${item.emoji} ${item.label}",
+                                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                )
+                                            },
+                                        )
+                                    }
+                                }
                             }
-                        }) {
-                            Text("Reset setelan tab ini")
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    "Konfigurasi ${tab.label.lowercase()}",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontStyle = FontStyle.Italic,
+                                    fontWeight = FontWeight.Light,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                TextButton(
+                                    onClick = {
+                                        when (tab) {
+                                            SettingsTab.ALGORITHM -> onResetAlgorithm()
+                                            SettingsTab.CORRECTION -> onResetCorrection()
+                                            SettingsTab.OUTPUT -> onResetOutput()
+                                        }
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                ) {
+                                    Text(
+                                        "↺ Reset tab ini",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
+                            }
+
+                            Crossfade(targetState = tab, label = "settings-tab") { current ->
+                                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                                    when (current) {
+                                        SettingsTab.ALGORITHM -> AlgorithmTab(
+                                            state = state,
+                                            onModeChange = onModeChange,
+                                            onAlgorithmChange = onAlgorithmChange,
+                                            onQualityChange = onQualityChange,
+                                            onKappaChange = onKappaChange,
+                                            onKappaPassesChange = onKappaPassesChange,
+                                            onExposureNormalizeChange = onExposureNormalizeChange,
+                                            onRemoveHotPixelsChange = onRemoveHotPixelsChange,
+                                        )
+
+                                        SettingsTab.CORRECTION -> CorrectionTab(
+                                            state = state,
+                                            onDarkSceneChange = onDarkSceneChange,
+                                            onEnhanceStarColorChange = onEnhanceStarColorChange,
+                                            onStarColorStrengthChange = onStarColorStrengthChange,
+                                            onFreezeGroundChange = onFreezeGroundChange,
+                                            onHorizonFractionChange = onHorizonFractionChange,
+                                            onAutoSkyMaskChange = onAutoSkyMaskChange,
+                                            onLprChange = onLprChange,
+                                            onLprStrengthChange = onLprStrengthChange,
+                                            onVignetteCorrectionChange = onVignetteCorrectionChange,
+                                            onVignetteStrengthChange = onVignetteStrengthChange,
+                                            onSkyBrightnessChange = onSkyBrightnessChange,
+                                            onWbTemperatureChange = onWbTemperatureChange,
+                                        )
+
+                                        SettingsTab.OUTPUT -> OutputTab(
+                                            state = state,
+                                            onSaveTiffChange = onSaveTiffChange,
+                                            onAutoBrightnessChange = onAutoBrightnessChange,
+                                            onMergePixelsChange = onMergePixelsChange,
+                                            onHdrChange = onHdrChange,
+                                            onUpscaleChange = onUpscaleChange,
+                                            onSharpenChange = onSharpenChange,
+                                            onColorSpaceChange = onColorSpaceChange,
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
-                    when (tab) {
-                        SettingsTab.ALGORITHM -> AlgorithmTab(state, onModeChange, onAlgorithmChange, onQualityChange, onKappaChange, onKappaPassesChange, onExposureNormalizeChange, onRemoveHotPixelsChange)
-                        SettingsTab.CORRECTION -> CorrectionTab(state, onDarkSceneChange, onEnhanceStarColorChange, onStarColorStrengthChange, onFreezeGroundChange, onHorizonFractionChange, onAutoSkyMaskChange, onLprChange, onLprStrengthChange, onVignetteCorrectionChange, onVignetteStrengthChange, onSkyBrightnessChange, onWbTemperatureChange)
-                        SettingsTab.OUTPUT -> OutputTab(state, onSaveTiffChange, onAutoBrightnessChange, onMergePixelsChange, onHdrChange, onUpscaleChange, onSharpenChange, onColorSpaceChange)
+
+                    AnimatedVisibility(
+                        visible = !manual,
+                        enter = fadeIn() + expandVertically(),
+                        exit = fadeOut() + shrinkVertically(),
+                    ) {
+                        PresetSummaryCard(preset = state.preset, state = state)
                     }
-                } else {
-                    PresetSummaryCard(preset = state.preset, state = state)
+
+                    Spacer(Modifier.height(8.dp))
                 }
             }
         }
     }
 
     infoDialog?.let { info ->
-        AlertDialog(
-            onDismissRequest = { infoDialog = null },
-            confirmButton = {
-                TextButton(onClick = { infoDialog = null }) { Text("Tutup") }
-            },
-            title = { Text(info.title) },
-            text = { Text(info.description, style = MaterialTheme.typography.bodyMedium) },
-        )
+        InfoDialog(info = info, onDismiss = { infoDialog = null })
     }
 }
+
+// ───────────────────────── Info dialog ─────────────────────────
+
+@Composable
+private fun InfoDialog(info: SettingInfo, onDismiss: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(26.dp)
+    val fill = Brush.linearGradient(
+        listOf(
+            cs.primary.copy(alpha = 0.22f),
+            cs.surface.copy(alpha = 0.97f),
+            cs.tertiary.copy(alpha = 0.14f),
+        ),
+    )
+
+    Dialog(onDismissRequest = onDismiss) {
+        Card(
+            shape = shape,
+            colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+            border = glassBorder(selected = true),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .glass(shape, fill)
+                    .padding(22.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    PremiumIcon("💡", highlighted = true, size = 40)
+                    Text(
+                        info.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+
+                HorizontalDivider(color = GoldLight.copy(alpha = 0.5f))
+
+                Text(
+                    info.description,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontStyle = FontStyle.Italic,
+                    fontWeight = FontWeight.Light,
+                    color = cs.onSurface.copy(alpha = 0.85f),
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                )
+
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.End)
+                        .clip(RoundedCornerShape(50))
+                        .background(Brush.linearGradient(listOf(GoldLight, GoldDark)))
+                        .clickable(onClick = onDismiss)
+                        .padding(horizontal = 22.dp, vertical = 10.dp),
+                ) {
+                    Text(
+                        "Mengerti",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFF3A2A00),
+                    )
+                }
+            }
+        }
+    }
+}
+
+// ───────────────────────── Preset ─────────────────────────
 
 @Composable
 private fun PresetSelectorCard(
@@ -228,38 +527,46 @@ private fun PresetSelectorCard(
 ) {
     var showSaveDialog by remember { mutableStateOf(false) }
     var presetName by remember { mutableStateOf("") }
+    var pendingDelete by remember { mutableStateOf<CustomPreset?>(null) }
 
     SectionCard(
         title = "Mode Pengaturan",
-        description = "Pilih skenario — preset menerapkan setelan terbaik otomatis. Pilih Manual untuk meracik sendiri, atau simpan racikan Anda sebagai preset kustom.",
+        emoji = "🎚️",
+        description = "Pilih preset siap pakai atau masuk ke Mode Manual untuk mengatur detail sendiri.",
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.height(IntrinsicSize.Min),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
                 PresetOption(
                     preset = StackPreset.GENERAL,
                     selected = preset == StackPreset.GENERAL,
                     onSelect = { onPresetChange(StackPreset.GENERAL) },
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
                 )
                 PresetOption(
                     preset = StackPreset.ASTRO,
                     selected = preset == StackPreset.ASTRO,
                     onSelect = { onPresetChange(StackPreset.ASTRO) },
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
                 )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.height(IntrinsicSize.Min),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
                 PresetOption(
                     preset = StackPreset.SEQUATOR,
                     selected = preset == StackPreset.SEQUATOR,
                     onSelect = { onPresetChange(StackPreset.SEQUATOR) },
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
                 )
                 PresetOption(
                     preset = StackPreset.DEEP_SKY,
                     selected = preset == StackPreset.DEEP_SKY,
                     onSelect = { onPresetChange(StackPreset.DEEP_SKY) },
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
                 )
             }
             PresetOption(
@@ -270,9 +577,9 @@ private fun PresetSelectorCard(
             )
 
             if (state.customPresets.isNotEmpty()) {
-                HorizontalDivider()
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 Text(
-                    "Preset kustom Anda",
+                    "Preset kustom tersimpan",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
                 )
@@ -281,7 +588,7 @@ private fun PresetSelectorCard(
                         custom = custom,
                         selected = preset == StackPreset.CUSTOM && state.customPresetId == custom.id,
                         onSelect = { onApplyCustomPreset(custom.id) },
-                        onDelete = { onDeleteCustomPreset(custom.id) },
+                        onDelete = { pendingDelete = custom },
                     )
                 }
             }
@@ -289,9 +596,18 @@ private fun PresetSelectorCard(
             TextButton(
                 onClick = { showSaveDialog = true },
                 modifier = Modifier.align(Alignment.Start),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
             ) {
-                Icon(painterResource(R.drawable.ic_add), contentDescription = null)
-                Text("Simpan setelan saat ini sebagai preset kustom")
+                Icon(
+                    painterResource(R.drawable.ic_add),
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    "Simpan setelan aktif sebagai preset kustom",
+                    fontWeight = FontWeight.SemiBold,
+                )
             }
         }
     }
@@ -299,18 +615,29 @@ private fun PresetSelectorCard(
     if (showSaveDialog) {
         AlertDialog(
             onDismissRequest = { showSaveDialog = false },
-            title = { Text("Simpan preset kustom") },
+            shape = RoundedCornerShape(24.dp),
+            title = {
+                Text(
+                    "Simpan preset kustom",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+            },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        "Beri nama untuk preset dari setelan yang sedang aktif. Preset akan tersimpan di perangkat dan bisa dipakai kapan saja.",
+                        "Beri nama untuk kombinasi setelan yang sedang aktif agar mudah dipakai ulang.",
                         style = MaterialTheme.typography.bodySmall,
+                        fontStyle = FontStyle.Italic,
+                        fontWeight = FontWeight.Light,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     OutlinedTextField(
                         value = presetName,
                         onValueChange = { presetName = it },
                         label = { Text("Nama preset") },
                         singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
             },
@@ -318,14 +645,55 @@ private fun PresetSelectorCard(
                 TextButton(
                     enabled = presetName.isNotBlank(),
                     onClick = {
-                        onSaveCustomPreset(presetName)
+                        onSaveCustomPreset(presetName.trim())
                         presetName = ""
                         showSaveDialog = false
                     },
-                ) { Text("Simpan") }
+                ) { Text("Simpan", fontWeight = FontWeight.SemiBold) }
             },
             dismissButton = {
                 TextButton(onClick = { showSaveDialog = false }) { Text("Batal") }
+            },
+        )
+    }
+
+    val deleteTarget = pendingDelete
+    if (deleteTarget != null) {
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            shape = RoundedCornerShape(24.dp),
+            title = {
+                Text(
+                    "Hapus preset?",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+            },
+            text = {
+                Text(
+                    text = "Preset ${deleteTarget.name} akan dihapus permanen.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontStyle = FontStyle.Italic,
+                    fontWeight = FontWeight.Light,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onDeleteCustomPreset(deleteTarget.id)
+                        pendingDelete = null
+                    },
+                ) {
+                    Text(
+                        "Hapus",
+                        color = MaterialTheme.colorScheme.error,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDelete = null }) { Text("Batal") }
             },
         )
     }
@@ -338,30 +706,30 @@ private fun CustomPresetRow(
     onSelect: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    val border = if (selected) 2.dp else 1.dp
-    val borderColor = if (selected) {
-        MaterialTheme.colorScheme.primary
-    } else {
-        MaterialTheme.colorScheme.outlineVariant
-    }
-    val container = if (selected) {
-        MaterialTheme.colorScheme.primaryContainer
-    } else {
-        MaterialTheme.colorScheme.surfaceVariant
-    }
+    val haptic = LocalHapticFeedback.current
+    val shape = RoundedCornerShape(16.dp)
+
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onSelect),
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = container),
-        border = BorderStroke(border, borderColor),
+            .clip(shape)
+            .clickable {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onSelect()
+            },
+        shape = shape,
+        colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+        border = glassBorder(selected),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(glassFill(selected), shape)
+                .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            PremiumIcon("⭐", selected)
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -374,26 +742,25 @@ private fun CustomPresetRow(
                 Text(
                     "${custom.mode.label} · ${custom.algorithm.label} · ${custom.quality.label}",
                     style = MaterialTheme.typography.bodySmall,
+                    fontStyle = FontStyle.Italic,
+                    fontWeight = FontWeight.Light,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            Box(
-                modifier = Modifier.size(24.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (selected) {
-                    Icon(
-                        painterResource(R.drawable.ic_check_circle),
-                        contentDescription = "Terpilih",
-                        tint = MaterialTheme.colorScheme.primary,
-                    )
-                }
+            if (selected) {
+                Icon(
+                    painterResource(R.drawable.ic_check_circle),
+                    contentDescription = "Terpilih",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp),
+                )
             }
             IconButton(onClick = onDelete) {
                 Icon(
                     painterResource(R.drawable.ic_delete),
-                    contentDescription = "Hapus preset",
+                    contentDescription = "Hapus preset ${custom.name}",
                     tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(20.dp),
                 )
             }
         }
@@ -407,31 +774,32 @@ private fun PresetOption(
     onSelect: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val border = if (selected) 2.dp else 1.dp
-    val borderColor = if (selected) {
-        MaterialTheme.colorScheme.primary
-    } else {
-        MaterialTheme.colorScheme.outlineVariant
-    }
-    val container = if (selected) {
-        MaterialTheme.colorScheme.primaryContainer
-    } else {
-        MaterialTheme.colorScheme.surfaceVariant
-    }
+    val haptic = LocalHapticFeedback.current
+    val shape = RoundedCornerShape(16.dp)
+
     Card(
-        modifier = modifier.clickable(onClick = onSelect),
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = container),
-        border = BorderStroke(border, borderColor),
+        modifier = modifier
+            .clip(shape)
+            .clickable {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onSelect()
+            },
+        shape = shape,
+        colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+        border = glassBorder(selected),
     ) {
         Row(
-            modifier = Modifier.padding(12.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .background(glassFill(selected), shape)
+                .padding(12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            PremiumIcon(presetEmoji(preset), selected)
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
                 Text(
                     preset.label,
@@ -441,20 +809,18 @@ private fun PresetOption(
                 Text(
                     preset.description,
                     style = MaterialTheme.typography.bodySmall,
+                    fontStyle = FontStyle.Italic,
+                    fontWeight = FontWeight.Light,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            Box(
-                modifier = Modifier.size(24.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (selected) {
-                    Icon(
-                        painterResource(R.drawable.ic_check_circle),
-                        contentDescription = "Terpilih",
-                        tint = MaterialTheme.colorScheme.primary,
-                    )
-                }
+            if (selected) {
+                Icon(
+                    painterResource(R.drawable.ic_check_circle),
+                    contentDescription = "Terpilih",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp),
+                )
             }
         }
     }
@@ -467,24 +833,69 @@ private fun PresetSummaryCard(preset: StackPreset, state: StackUiState) {
     } else {
         null
     }
+
     SectionCard(
-        title = if (customName != null) "Preset Kustom aktif: $customName" else "Preset ${preset.label} aktif",
-        description = "Setelan ini diterapkan otomatis. Pilih Manual untuk mengubah semuanya.",
+        title = if (customName != null) "Preset Kustom aktif: $customName" else "Ringkasan Preset ${preset.label}",
+        emoji = presetEmoji(preset),
+        description = "Parameter aktif yang akan dipakai saat proses stacking berjalan.",
+    ) {
+        Column(
+            modifier = Modifier.animateContentSize(),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            SummaryItemRow("Mode & Algoritma", "${state.mode.label} · ${state.algorithm.label}")
+            SectionDivider()
+            SummaryItemRow(
+                "Kualitas & Ketajaman",
+                "${state.quality.label} · ${(state.sharpenStrength * 100).toInt()}%",
+            )
+            SectionDivider()
+            SummaryItemRow(
+                "Koreksi",
+                "LPR ${(state.lprStrength * 100).toInt()}% · Vignette ${(state.vignetteStrength * 100).toInt()}% · Langit ${(state.skyBrightness * 100).toInt()}%",
+            )
+            SectionDivider()
+            SummaryItemRow(
+                "Detail Sensor & Bintang",
+                "Hot pixels ${if (state.removeHotPixels) "Aktif" else "Mati"} · Warna bintang ${if (state.enhanceStarColor) "Aktif" else "Mati"}",
+            )
+            if (state.darkScene) {
+                SectionDivider()
+                SummaryItemRow("Mode Gelap", "Aktif")
+            }
+            SectionDivider()
+            SummaryItemRow("Output Master TIFF 16-bit", if (state.saveTiff) "Aktif" else "Mati")
+        }
+    }
+}
+
+@Composable
+private fun SummaryItemRow(label: String, value: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.Top,
     ) {
         Text(
-            buildString {
-                append("• Mode: ${state.mode.label} · Algoritma: ${state.algorithm.label}\n")
-                append("• Kualitas: ${state.quality.label} · Ketajaman ${(state.sharpenStrength * 100).toInt()}%\n")
-                append("• LPR ${(state.lprStrength * 100).toInt()}% · Vignette ${(state.vignetteStrength * 100).toInt()}% · Kecerahan langit ${(state.skyBrightness * 100).toInt()}%\n")
-                append("• Hot pixels: ${if (state.removeHotPixels) "Aktif" else "Mati"} · Warna bintang: ${if (state.enhanceStarColor) "Aktif" else "Mati"}\n")
-                if (state.darkScene) append("• Mode Gelap: Aktif\n")
-                append("• Simpan TIFF 16-bit: ${if (state.saveTiff) "Aktif" else "Mati"}")
-            },
+            label,
             style = MaterialTheme.typography.bodySmall,
+            fontStyle = FontStyle.Italic,
+            fontWeight = FontWeight.Light,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(0.42f),
+        )
+        Spacer(Modifier.width(12.dp))
+        Text(
+            value,
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(0.58f),
         )
     }
 }
+
+// ───────────────────────── Tabs ─────────────────────────
 
 @Composable
 private fun AlgorithmTab(
@@ -499,7 +910,8 @@ private fun AlgorithmTab(
 ) {
     SectionCard(
         title = "Algoritma & Mode",
-        description = "Cara foto disejajarkan dan digabungkan menjadi satu hasil.",
+        emoji = "⚙️",
+        description = "Cara frame disejajarkan, disaring outlier, dan digabungkan.",
     ) {
         SettingChips(
             title = "Mode",
@@ -569,6 +981,7 @@ private fun AlgorithmTab(
             valueRange = 1f..5f,
             valueText = "${state.kappaPasses} ×",
             onValueChange = { onKappaPassesChange(it.toInt()) },
+            steps = 3,
             info = SettingInfo(
                 "Iterasi (passes)",
                 "Iterasi menentukan berapa kali perhitungan sigma-clip diulang untuk mengasah nilai rata-rata. " +
@@ -620,6 +1033,7 @@ private fun CorrectionTab(
 ) {
     SectionCard(
         title = "Mode Gelap (Deep-sky)",
+        emoji = "🌑",
         description = "Satu tombol untuk scene langit gelap gulita penuh noise.",
     ) {
         SettingToggle(
@@ -638,11 +1052,12 @@ private fun CorrectionTab(
 
     SectionCard(
         title = "White Balance",
-        description = "Keseimbangan warna hasil akhir \u2014 default 6500 K (netral).",
+        emoji = "🌡️",
+        description = "Keseimbangan warna hasil akhir — default 6500 K (netral).",
     ) {
         SettingSlider(
             title = "Keseimbangan warna",
-            note = "6500 K = netral; geser kanan = lebih hangat (kuning), kiri = lebih dingin (biru).",
+            note = "6500 K = netral; kanan lebih hangat (kuning), kiri lebih dingin (biru).",
             value = state.wbTemperatureK.toFloat(),
             valueRange = 2700f..10000f,
             valueText = "${state.wbTemperatureK} K",
@@ -650,17 +1065,18 @@ private fun CorrectionTab(
             info = SettingInfo(
                 "Keseimbangan warna (tint)",
                 "Menggeser keseimbangan warna hasil akhir. Nilai kelvin di sini adalah skala kontrol " +
-                    "(seperti slider Temp di editor foto), bukan suhu fisik cahaya sumber \u2014 jadi bukan " +
+                    "(seperti slider Temp di editor foto), bukan suhu fisik cahaya sumber — jadi bukan " +
                     "konvensi mired fotografi. 6500 K (default) tidak mengubah warna. " +
-                    "Geser kanan (mis. 7500\u20139000 K) untuk hasil lebih hangat/kuning \u2014 sering dipakai foto astro agar nebula tampak lebih hangat. " +
-                    "Geser kiri (mis. 4000\u20135000 K) untuk hasil lebih dingin/biru.",
+                    "Geser kanan (mis. 7500–9000 K) untuk hasil lebih hangat/kuning — sering dipakai foto astro agar nebula tampak lebih hangat. " +
+                    "Geser kiri (mis. 4000–5000 K) untuk hasil lebih dingin/biru.",
             ),
         )
     }
 
     SectionCard(
         title = "Koreksi Gambar",
-        description = "Perbaikan tampilan setelah penggabungan selesai.",
+        emoji = "✨",
+        description = "Perbaikan tampilan dan pemisahan langit/tanah setelah penggabungan.",
     ) {
         SettingToggle(
             title = "Perkuat warna bintang",
@@ -673,7 +1089,7 @@ private fun CorrectionTab(
                     "Tanpa ini, bintang bisa terlihat putih seragam.",
             ),
         )
-        if (state.enhanceStarColor) {
+        SubControlIndent(visible = state.enhanceStarColor) {
             SettingSlider(
                 title = "Kekuatan warna",
                 note = "50% biasanya cukup; terlalu tinggi bisa terlihat tidak natural.",
@@ -699,7 +1115,7 @@ private fun CorrectionTab(
                     "sehingga tanah tidak bergeser atau menjadi ghost saat langit di-align. Aktifkan bila ada objek tanah/foreground di foto.",
             ),
         )
-        if (state.freezeGround) {
+        SubControlIndent(visible = state.freezeGround) {
             SettingSlider(
                 title = "Posisi horizon",
                 note = "Batas langit↔tanah dalam frame; 50% = tengah.",
@@ -739,17 +1155,17 @@ private fun CorrectionTab(
                     "Di scene biasa tanpa polusi bisa dimatikan agar langit tetap natural.",
             ),
         )
-        if (state.lightPollutionReduction) {
+        SubControlIndent(visible = state.lightPollutionReduction) {
             SettingSlider(
                 title = "Kekuatan reduksi",
-                note = "0 = mati, 100 = langit hitam total.",
+                note = "5% = halus; 60% = titik awal ideal; 100% = langit sangat gelap.",
                 value = state.lprStrength,
                 valueRange = 0.05f..1f,
                 valueText = "${(state.lprStrength * 100).toInt()}%",
                 onValueChange = onLprStrengthChange,
                 info = SettingInfo(
                     "Kekuatan reduksi polusi",
-                    "0 = mati, 100 = langit menjadi hitam total. Mulai dari 60% untuk langit yang natural.",
+                    "Rentang 5%–100% saat fitur aktif. Mulai dari 60% untuk langit yang natural; nilai tinggi mendekati langit sangat gelap.",
                 ),
             )
         }
@@ -765,7 +1181,7 @@ private fun CorrectionTab(
                     "dan juga meratakan gradasi latar yang tidak rata.",
             ),
         )
-        if (state.vignetteCorrection) {
+        SubControlIndent(visible = state.vignetteCorrection) {
             SettingSlider(
                 title = "Kekuatan vignette",
                 note = "35% biasanya cukup.",
@@ -809,6 +1225,7 @@ private fun OutputTab(
 ) {
     SectionCard(
         title = "Output & Simpan",
+        emoji = "💾",
         description = "Format hasil akhir yang disimpan ke galeri.",
     ) {
         SettingToggle(
@@ -894,6 +1311,7 @@ private fun OutputTab(
 
     SectionCard(
         title = "Ruang Warna",
+        emoji = "🌈",
         description = "Gamut warna hasil akhir (JPEG & TIFF).",
     ) {
         SettingChips(
@@ -905,10 +1323,43 @@ private fun OutputTab(
             onSelect = onColorSpaceChange,
             info = SettingInfo(
                 "Ruang warna",
-                "Mengonversi warna hasil ke gamut tujuan. sRGB konsisten di semua layar; Adobe RGB memberi merah\u2013hijau lebih kaya untuk cetak; " +
+                "Mengonversi warna hasil ke gamut tujuan. sRGB konsisten di semua layar; Adobe RGB memberi merah–hijau lebih kaya untuk cetak; " +
                     "Display P3 akurat di layar flagship modern. Perangkat tanpa profil warna akan menampilkan sRGB secara virtual.",
             ),
         )
+    }
+}
+
+// ───────────────────────── Building blocks ─────────────────────────
+
+@Composable
+private fun SubControlIndent(
+    visible: Boolean,
+    content: @Composable () -> Unit,
+) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn() + expandVertically(),
+        exit = fadeOut() + shrinkVertically(),
+    ) {
+        Row(
+            modifier = Modifier
+                .padding(top = 10.dp)
+                .height(IntrinsicSize.Min),
+        ) {
+            Box(
+                modifier = Modifier
+                    .padding(start = 4.dp)
+                    .width(2.dp)
+                    .fillMaxHeight()
+                    .background(
+                        Brush.verticalGradient(listOf(GoldLight, GoldDark.copy(alpha = 0.4f))),
+                        RoundedCornerShape(1.dp),
+                    ),
+            )
+            Spacer(Modifier.width(12.dp))
+            Box(modifier = Modifier.weight(1f)) { content() }
+        }
     }
 }
 
@@ -922,6 +1373,7 @@ private fun <T> SettingChips(
     onSelect: (T) -> Unit,
     info: SettingInfo? = null,
 ) {
+    val haptic = LocalHapticFeedback.current
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -938,8 +1390,12 @@ private fun <T> SettingChips(
             options.forEach { item ->
                 FilterChip(
                     selected = selected == item,
-                    onClick = { onSelect(item) },
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSelect(item)
+                    },
                     label = { Text(label(item)) },
+                    shape = RoundedCornerShape(12.dp),
                 )
             }
         }
@@ -956,8 +1412,22 @@ private fun SettingToggle(
     info: SettingInfo? = null,
     enabled: Boolean = true,
 ) {
+    val haptic = LocalHapticFeedback.current
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .toggleable(
+                    value = checked,
+                    enabled = enabled,
+                    role = Role.Switch,
+                    onValueChange = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onCheckedChange(it)
+                    },
+                ),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Text(
                 title,
                 style = MaterialTheme.typography.bodyLarge,
@@ -970,7 +1440,11 @@ private fun SettingToggle(
             )
             InfoButton(info)
             Spacer(Modifier.weight(1f))
-            Switch(checked = checked, onCheckedChange = onCheckedChange, enabled = enabled)
+            Switch(
+                checked = checked,
+                onCheckedChange = null,
+                enabled = enabled,
+            )
         }
         SettingNote(note, dimmed = !enabled)
     }
@@ -985,6 +1459,7 @@ private fun SettingSlider(
     valueText: String,
     onValueChange: (Float) -> Unit,
     info: SettingInfo? = null,
+    steps: Int = 0,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -995,14 +1470,33 @@ private fun SettingSlider(
             )
             InfoButton(info)
             Spacer(Modifier.weight(1f))
-            Text(
-                valueText,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary,
-            )
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(
+                        Brush.linearGradient(
+                            listOf(
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.20f),
+                                MaterialTheme.colorScheme.tertiary.copy(alpha = 0.14f),
+                            ),
+                        ),
+                    ),
+            ) {
+                Text(
+                    valueText,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
         }
-        Slider(value = value, onValueChange = onValueChange, valueRange = valueRange)
+        Slider(
+            value = value,
+            onValueChange = onValueChange,
+            valueRange = valueRange,
+            steps = steps,
+        )
         SettingNote(note)
     }
 }
@@ -1013,14 +1507,12 @@ private fun InfoButton(info: SettingInfo?) {
     val onInfo = LocalShowInfo.current
     IconButton(
         onClick = { onInfo(info) },
-        modifier = Modifier
-            .width(28.dp)
-            .height(28.dp),
+        modifier = Modifier.size(28.dp),
     ) {
         Icon(
             painterResource(R.drawable.ic_info),
             contentDescription = "Info ${info.title}",
-            modifier = Modifier.width(16.dp).height(16.dp),
+            modifier = Modifier.size(16.dp),
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
@@ -1031,6 +1523,8 @@ private fun SettingNote(note: String, dimmed: Boolean = false) {
     Text(
         note,
         style = MaterialTheme.typography.bodySmall,
+        fontStyle = FontStyle.Italic,
+        fontWeight = FontWeight.Light,
         color = if (dimmed) {
             MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
         } else {
@@ -1041,52 +1535,83 @@ private fun SettingNote(note: String, dimmed: Boolean = false) {
 
 @Composable
 private fun SectionDivider() {
-    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+    HorizontalDivider(
+        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+        modifier = Modifier.padding(vertical = 2.dp),
+    )
 }
 
 @Composable
 private fun SectionCard(
     title: String,
+    emoji: String? = null,
     description: String = "",
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val shape = RoundedCornerShape(22.dp)
     Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant,
-        ),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier
+            .fillMaxWidth()
+            .animateContentSize(),
+        shape = shape,
+        colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        border = glassBorder(),
     ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .glass(shape, glassFill()),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .width(4.dp)
-                        .height(18.dp)
-                        .background(
-                            MaterialTheme.colorScheme.primary,
-                            RoundedCornerShape(2.dp),
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(64.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                Color.White.copy(alpha = if (isDark()) 0.08f else 0.30f),
+                                Color.Transparent,
+                            ),
                         ),
-                )
-                Spacer(Modifier.width(10.dp))
-                Text(
-                    title,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                )
+                    ),
+            )
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (emoji != null) {
+                        PremiumIcon(emoji, highlighted = true, size = 38)
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .width(4.dp)
+                                .height(18.dp)
+                                .background(
+                                    Brush.verticalGradient(listOf(GoldLight, GoldDark)),
+                                    RoundedCornerShape(2.dp),
+                                ),
+                        )
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+                if (description.isNotEmpty()) {
+                    Text(
+                        description,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontStyle = FontStyle.Italic,
+                        fontWeight = FontWeight.Light,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                content()
             }
-            if (description.isNotEmpty()) {
-                Text(
-                    description,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            content()
         }
     }
 }
