@@ -75,7 +75,10 @@ Full release history and detailed changes are available in [CHANGELOG.md](https:
 - Full/Original quality adapts to available device memory (auto-downscale on lower-RAM devices).
 - Up to 16 frames in batch mode; larger sets use streaming mode.
 
-## License
+## Contributing
+[Bug reports](https://github.com/soe1hom-arch/StackScan/issues?q=is%3Aissue+%28category%3Aplanned+OR+category%3Astarted%29+label%3Abug), suggestions, and code contributions are welcome. Please open an [issue](https://github.com/soe1hom-arch/StackScan/issues) to discuss substantial changes before submitting a [pull request](https://github.com/soe1hom-arch/StackScan/pulls).
+
+## Licensing and acknowledgements
 
 StackScan is licensed under [Apache 2.0](https://github.com/soe1hom-arch/StackScan/blob/main/LICENSE). Third-party licenses are listed in [THIRD_PARTY_LICENSES.md](https://github.com/soe1hom-arch/StackScan/blob/main/THIRD_PARTY_LICENSES.md) and bundled in the APK.
 
